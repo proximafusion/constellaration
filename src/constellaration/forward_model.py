@@ -10,8 +10,10 @@ from constellaration.mhd import magnetics_utils, turbulent_transport
 from constellaration.mhd import vmec_settings as vmec_settings_module
 from constellaration.mhd import vmec_utils
 from constellaration.omnigeneity import gamma_c, qi
+from constellaration.utils import pytree
 
 
+@pytree.register_pydantic_data
 class ConstellarationMetrics(pydantic.BaseModel):
     aspect_ratio: float
 
@@ -35,7 +37,6 @@ class ConstellarationMetrics(pydantic.BaseModel):
     """Normalized edge gradient-length minimum estimated with Newton refinement."""
 
     minimum_normalized_mercier_criterion: float | None = None
-    magnetic_mirror_ratio_well: float | None = None
     volume_averaged_beta: float | None = None
     beta_peaking_factor: float | None = None
 
@@ -43,6 +44,12 @@ class ConstellarationMetrics(pydantic.BaseModel):
     mean_nemov_gamma_c: float | None = None
 
     flux_compression_in_regions_of_bad_curvature: float | None = None
+
+    def to_reporting_metrics(self) -> "ConstellarationMetrics":
+        """Materialize concrete JAX scalars and validate the reporting model."""
+        return ConstellarationMetrics.model_validate(
+            {name: None if value is None else float(value) for name, value in self}
+        )
 
 
 class ConstellarationSettings(pydantic.BaseModel):
@@ -54,6 +61,9 @@ class ConstellarationSettings(pydantic.BaseModel):
             fidelity="low_fidelity",
         )
     )
+    vmec_settings: vmec_settings_module.VmecSettings | None = None
+    """Explicit resolution override; when set, the VMEC preset is ignored."""
+
     boozer_preset_settings: boozer_module.BoozerPresetSettings | None = (
         boozer_module.BoozerPresetSettings(
             normalized_toroidal_flux=[1.0],
@@ -111,9 +121,11 @@ def forward_model(
         )
     if settings is None:
         settings = ConstellarationSettings()
-    vmec_settings = vmec_settings_module.create_vmec_settings_from_preset(
-        boundary,
-        settings=settings.vmec_preset_settings,
+    vmec_settings = settings.vmec_settings or (
+        vmec_settings_module.create_vmec_settings_from_preset(
+            boundary,
+            settings=settings.vmec_preset_settings,
+        )
     )
     equilibrium = vmec_utils.run_vmec(
         boundary=boundary,
@@ -129,12 +141,19 @@ def metrics_from_equilibrium(
     settings: ConstellarationSettings,
 ) -> ConstellarationMetrics:
     """Evaluate reporting metrics for an already solved equilibrium."""
-    return _metrics_from_equilibrium(equilibrium, settings)
+    transform = _prepare_boozer_transform(equilibrium, settings)
+    gamma = _prepare_gamma_c(equilibrium, settings)
+    metrics = _metrics_from_equilibrium(equilibrium, settings, transform, gamma)
+    return metrics.to_reporting_metrics()
 
 
 def _metrics_from_equilibrium(
-    equilibrium: vmec_utils.VmecppWOut, settings: ConstellarationSettings
+    equilibrium: vmec_utils.VmecppWOut,
+    settings: ConstellarationSettings,
+    transform,
+    gamma,
 ) -> ConstellarationMetrics:
+    """Shared metric evaluation for concrete and traced VMEC outputs."""
     # Geometrical metrics
     (
         n_poloidal_points,
@@ -182,10 +201,8 @@ def _metrics_from_equilibrium(
 
     # QI only needs the magnetic spectrum on the selected half-grid surfaces.
     qi_residuals = None
-    if settings.qi_settings is not None and settings.boozer_preset_settings is not None:
-        transform = _prepare_boozer_transform(
-            equilibrium, settings.boozer_preset_settings
-        )
+    if transform is not None:
+        assert settings.qi_settings is not None
         spectrum, _ = transform(_boozer_fields(equilibrium))
         qi_residuals = qi.quasi_isodynamicity_residual(
             spectrum,
@@ -204,18 +221,14 @@ def _metrics_from_equilibrium(
     else:
         flux_compression_in_regions_of_bad_curvature = None
 
-    gamma = _prepare_gamma_c(equilibrium, settings)
-    values = dict(
+    metrics = ConstellarationMetrics.model_construct(
         minimum_normalized_mercier_criterion=magnetics_utils.minimum_normalized_mercier_criterion(
             equilibrium, settings.mercier_softmin_temperature
         ),
-        magnetic_mirror_ratio_well=magnetics_utils.mirror_ratio_well(
-            float(axis_magnetic_mirror_ratio), float(edge_magnetic_mirror_ratio)
-        ),
-        volume_averaged_beta=float(equilibrium.betatotal),
+        volume_averaged_beta=equilibrium.betatotal,
         beta_peaking_factor=magnetics_utils.beta_peaking_factor(equilibrium),
-        aspect_ratio=float(equilibrium.aspect),
-        aspect_ratio_over_edge_rotational_transform=float(equilibrium.aspect)
+        aspect_ratio=equilibrium.aspect,
+        aspect_ratio_over_edge_rotational_transform=equilibrium.aspect
         / edge_rotational_transform,
         max_elongation=max_elongation,
         edge_rotational_transform_over_n_field_periods=edge_rotational_transform
@@ -232,18 +245,22 @@ def _metrics_from_equilibrium(
         flux_compression_in_regions_of_bad_curvature=flux_compression_in_regions_of_bad_curvature,
     )
 
-    # This eager API validates JAX scalar leaves as Python reporting floats.
-    return ConstellarationMetrics.model_validate(values)
+    return metrics
 
 
-def _prepare_boozer_transform(equilibrium, settings):
+def _prepare_boozer_transform(
+    equilibrium: vmec_utils.VmecppWOut, settings: ConstellarationSettings
+):
+    preset = settings.boozer_preset_settings
+    if preset is None or settings.qi_settings is None:
+        return None
     return boozer_module.make_transform(
         {key: getattr(equilibrium, key) for key in ("xm", "xn", "xm_nyq", "xn_nyq")},
         nfp=equilibrium.nfp,
         ns=equilibrium.ns,
         mboz=max(6 * equilibrium.mpol, 2),
         nboz=max(2 * equilibrium.ntor - 1, 0),
-        surfaces=settings.normalized_toroidal_flux,
+        surfaces=preset.normalized_toroidal_flux,
         magnetic_only=True,
     )
 

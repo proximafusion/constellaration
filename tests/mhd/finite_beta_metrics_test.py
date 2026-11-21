@@ -43,9 +43,7 @@ def test_mercier_softmin():
         magnetics_utils.minimum_normalized_mercier_criterion(equilibrium, 0)
 
 
-def test_mirror_and_beta():
-    assert magnetics_utils.mirror_ratio_well(0.1, 0.11) == pytest.approx(2 / 21)
-    assert np.isinf(magnetics_utils.mirror_ratio_well(0, 0))
+def test_beta_peaking_factor():
     equilibrium = vmec_utils.VmecppWOut.model_construct(
         betatotal=0.03, beta_vol=np.array([0.0, 0.09, 0.07])
     )
