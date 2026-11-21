@@ -120,7 +120,6 @@ def test_reference_metrics(name):
     for key in (
         "axis_magnetic_mirror_ratio",
         "edge_magnetic_mirror_ratio",
-        "magnetic_mirror_ratio_well",
     ):
         assert actual_values.pop(key) == pytest.approx(
             expected_values.pop(key), abs=1e-3

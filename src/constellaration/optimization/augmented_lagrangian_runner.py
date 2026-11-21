@@ -59,7 +59,7 @@ def _finite_beta_objective_constraints(
             ideal_mhd_parameters=ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(
                 design
             ),
-            settings=settings,
+            settings=problem._with_required_metrics(settings),
         )
         value, minimize = problem.get_objective(metrics)
         constraints = problem._normalized_constraint_violations(metrics)

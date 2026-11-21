@@ -27,7 +27,7 @@ def metrics():
         minimum_normalized_magnetic_gradient_scale_length=2,
         qi=1e-5,
         minimum_normalized_mercier_criterion=0.01,
-        magnetic_mirror_ratio_well=0.04,
+        mean_nemov_gamma_c=0.005,
         volume_averaged_beta=0.03,
         beta_peaking_factor=3,
     )
@@ -45,7 +45,7 @@ def test_maximum_beta_problem(metrics):
         ("edge_rotational_transform_over_n_field_periods", 0.224),
         ("max_elongation", 7.01),
         ("minimum_normalized_mercier_criterion", 0),
-        ("magnetic_mirror_ratio_well", 0.05),
+        ("mean_nemov_gamma_c", 0.01),
         ("qi", None),
         ("volume_averaged_beta", None),
     ]:
@@ -85,7 +85,7 @@ def test_simple_to_build_finite_beta_problem(metrics):
         ("edge_magnetic_mirror_ratio", 0.201),
         ("max_elongation", 7.01),
         ("minimum_normalized_mercier_criterion", 0),
-        ("magnetic_mirror_ratio_well", 0.05),
+        ("mean_nemov_gamma_c", 0.01),
         ("volume_averaged_beta", 0.02999),
         ("beta_peaking_factor", 2.899),
         ("beta_peaking_factor", 3.101),
@@ -128,7 +128,9 @@ def test_missing_or_invalid_common_metrics_are_infeasible(metrics, problem_type,
         ("qi", np.nan),
         ("volume_averaged_beta", None),
         ("minimum_normalized_mercier_criterion", np.nan),
-        ("magnetic_mirror_ratio_well", None),
+        ("mean_nemov_gamma_c", None),
+        ("mean_nemov_gamma_c", np.nan),
+        ("mean_nemov_gamma_c", -0.001),
     ]:
         invalid = metrics.model_copy(update={name: value})
         assert np.array_equal(
@@ -159,6 +161,8 @@ def test_candidate_pressure_reaches_forward_model(monkeypatch, metrics):
         )
         assert ideal_mhd_parameters.toroidal_current.coefficients == [0.0]
         assert settings.qi_settings is not None
+        assert settings.gamma_c_settings is not None
+        assert settings.gamma_c_surfaces == (0.5,)
         return metrics, None
 
     monkeypatch.setattr(forward_model, "forward_model", evaluate)

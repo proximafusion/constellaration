@@ -30,7 +30,7 @@ def metrics():
         minimum_normalized_magnetic_gradient_scale_length=2,
         qi=1e-5,
         minimum_normalized_mercier_criterion=0.01,
-        magnetic_mirror_ratio_well=0.04,
+        mean_nemov_gamma_c=0.005,
         volume_averaged_beta=0.03,
         beta_peaking_factor=3,
         flux_compression_in_regions_of_bad_curvature=0.1,

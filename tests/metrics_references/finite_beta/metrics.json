@@ -10,7 +10,6 @@
     "vacuum_well": 0.08014354977755046,
     "minimum_normalized_magnetic_gradient_scale_length": 10.087983706068647,
     "minimum_normalized_mercier_criterion": -5317.197413058714,
-    "magnetic_mirror_ratio_well": 0.13861481384830313,
     "volume_averaged_beta": 0.0032688493946143754,
     "beta_peaking_factor": 2.0799542680708116,
     "qi": 0.006272749955314973,
