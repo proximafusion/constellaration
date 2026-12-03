@@ -203,10 +203,11 @@ def minimum_normalized_magnetic_gradient_scale_length(
     equilibrium: vmec_utils.VmecppWOut,
     theta_phi: jt.Float[NpOrJaxArray, "n_poloidal_points n_toroidal_points 2"],
 ) -> jax.Array:
-    """Soft minimum of edge gradient lengths, with the best sample refined.
+    """Estimate the edge gradient-length minimum with adaptive Newton refinement.
 
-    Refine the best grid seed before log-mean-exp aggregation at temperature
-    0.01 in normalized length units. This is not a continuous lower bound.
+    Refine the lowest grid sample to stationarity, or keep it if refinement
+    stalls. Replace that sample and aggregate the grid with log-mean-exp at
+    temperature 0.01. Gradients hold the refined angles fixed.
     """
     return _edge_soft_minimum(
         _edge_gradient_inputs(equilibrium), jnp.asarray(theta_phi).reshape(-1, 2)
