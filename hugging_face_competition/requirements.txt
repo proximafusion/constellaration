@@ -1,3 +1,6 @@
-# Pin the version to guarantee consistent problem evaluation
-constellaration==0.2.1
+constellaration==0.2.6  # Frozen benchmark version. See https://github.com/proximafusion/constellaration#reproducibility-and-benchmark-versions
 gradio
+datasets
+huggingface_hub
+gradio-leaderboard
+plotly
