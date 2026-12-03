@@ -1,5 +1,6 @@
 import json
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -112,6 +113,33 @@ def test_magnetic_values(name):
         rtol=1e-10,
         atol=1e-11,
     )
+
+
+def test_mirror_fourier_work_scales_cubically():
+    def flops(k):
+        m, n = np.meshgrid(np.arange(k), np.arange(-k, k + 1), indexing="ij")
+        keep = (m != 0) | (n >= 0)
+
+        def mirror(b):
+            equilibrium = vmec_utils.VmecppWOut.model_construct(
+                mpol=k,
+                ntor=k,
+                nfp=3,
+                lasym=False,
+                xm_nyq=m[keep],
+                xn_nyq=3 * n[keep],
+                bmnc=b,
+            )
+            return magnetics_utils.magnetic_mirror_ratio(equilibrium).values.sum()
+
+        b = jax.ShapeDtypeStruct((keep.sum(), 17), jnp.float64)
+        compiled = jax.jit(jax.grad(mirror)).lower(b).compile()
+        cost = compiled.cost_analysis()
+        # JAX before 0.6 returned a singleton list.
+        return (cost[0] if isinstance(cost, list) else cost)["flops"]
+
+    with vmecpp.enable_x64(True), jax.default_device(jax.devices("cpu")[0]):
+        assert flops(32) <= 9 * flops(16)
 
 
 def test_magnetic_gradients():
