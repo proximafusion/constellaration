@@ -143,18 +143,14 @@ def _magnetic_field_strength_nyquist_resolution(
     ) = surface_utils.n_poloidal_toroidal_points_to_satisfy_nyquist_criterion(
         equilibrium.mpol, equilibrium.ntor
     )
-    theta, phi = jnp.moveaxis(
-        jnp.asarray(
-            surface_utils.make_theta_phi_grid(
-                ntheta,
-                nphi,
-                2 * np.pi / equilibrium.nfp / (1 + int(not equilibrium.lasym)),
-                include_endpoints=True,
-            )
-        ),
-        -1,
-        0,
+    theta = np.linspace(0, 2 * np.pi, ntheta)
+    phi = np.linspace(
+        0, 2 * np.pi / equilibrium.nfp / (1 + int(not equilibrium.lasym)), nphi
     )
+    m, im = np.unique(equilibrium.xm_nyq, return_inverse=True)
+    n, inn = np.unique(equilibrium.xn_nyq, return_inverse=True)
+    theta_phase = jnp.asarray(theta[:, None]) * m
+    phi_phase = jnp.asarray(phi[:, None]) * n
     b = jnp.asarray(equilibrium.bmnc)
     full = jnp.concatenate(
         (
@@ -164,9 +160,12 @@ def _magnetic_field_strength_nyquist_resolution(
         ),
         axis=1,
     )
-    phase = theta[..., None] * equilibrium.xm_nyq - phi[..., None] * equilibrium.xn_nyq
-    values = full.T @ jnp.cos(phase.reshape(-1, b.shape[0])).T
-    return values.reshape(b.shape[1], *theta.shape)
+    # Contract each angle separately instead of forming a (theta, phi, mode) basis.
+    coefficients = jnp.zeros((b.shape[1], m.size, n.size), dtype=b.dtype)
+    coefficients = coefficients.at[:, im, inn].set(full.T)
+    return (jnp.cos(theta_phase) @ coefficients) @ jnp.cos(phi_phase).T + (
+        jnp.sin(theta_phase) @ coefficients
+    ) @ jnp.sin(phi_phase).T
 
 
 def normalized_magnetic_gradient_scale_length(
