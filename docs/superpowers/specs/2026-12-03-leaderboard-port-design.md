@@ -21,23 +21,22 @@ visualizations have a clear home.
 ```
 hugging_face_competition/
   app.py                 # thin: builds Blocks, wires tabs
+  app_test.py
   leaderboard/
     __init__.py
     display/
       __init__.py
       leaderboard.py     # Leaderboard, SelectColumns, ColumnFilter, search_rows, style_frame
+      leaderboard_test.py
       theme.py           # gradio theme, CSS, header_html, LOGO_SVG
       formatting.py      # make_user_clickable / make_boundary_clickable helpers (moved from utils.py)
+      formatting_test.py
       assets/logo.svg
     explore/
       __init__.py
       boundary.py        # make_visual + get_boundary_vis (from visualize.py / app.py)
       tab.py             # Explore tab with lazily loaded sub-tabs
   submit.py, evaluation.py, utils.py, about.py   # unchanged except moved helpers
-  tests/
-    test_leaderboard.py
-    test_formatting.py
-    test_app.py
 ```
 
 `visualize.py` is removed; its function moves into `explore/boundary.py`.
@@ -90,12 +89,15 @@ instead of crashing app startup.
 
 ## Testing
 
-- `test_leaderboard.py`, `test_formatting.py`: ported from coilstellaration
+Tests sit next to the module they test, named `<module>_test.py` (the repo's
+existing suffix convention).
+
+- `leaderboard_test.py`, `formatting_test.py`: ported from coilstellaration
   and adapted to the columns used here.
-- `test_app.py`: builds `gradio_interface()` with `load_dataset` mocked to a
+- `app_test.py`: builds `gradio_interface()` with `load_dataset` mocked to a
   small frame; asserts it builds and `get_leaderboard()` returns the expected
   columns.
-- Tests run with `pytest hugging_face_competition/tests`.
+- Tests run with `pytest hugging_face_competition`.
 
 ## Out of scope
 
