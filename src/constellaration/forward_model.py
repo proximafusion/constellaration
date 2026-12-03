@@ -61,7 +61,7 @@ class ConstellarationSettings(pydantic.BaseModel):
     )
     qi_settings: qi.QISettings | None = qi.QISettings()
     gamma_c_settings: gamma_c.GammaCSettings | None = None
-    gamma_c_surfaces: tuple[float, ...] = (0.5,)
+    gamma_c_surfaces: tuple[float, ...] = (0.25,)
     """Normalized toroidal-flux surfaces over which to average Nemov Γ_c."""
     turbulent_settings: (
         turbulent_transport.IdealMHDTurbulentTransportMetricsSettings | None
