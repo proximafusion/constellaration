@@ -9,22 +9,17 @@ its inputs, solved `wout.nc`, Boozer spectra, and expected `metrics.json`.
 The `.nc` and `.npz` files use Git LFS. If they are missing or appear as
 pointer files, install Git LFS and run `git lfs pull` before running the tests.
 
-## Nemov Γ_c benchmark
+## Nemov Γ_c validation notes
 
-```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 JAX_PLATFORMS=cpu \
-    python -m optimization_examples.benchmark_nemov_gamma_c
-```
-
-This compares the JAX PEST-trace implementation with DESC's public Nemov
+We compared the JAX PEST-trace implementation with DESC's public Nemov
 `GammaC(use_bounce1d=True)` on all three pinned equilibria. Both use
 `s = 0.25, 0.5, 0.75`, 32 field lines, one full toroidal transit, 128 trace
 intervals, 32 pitch nodes, 32 bounce quadrature nodes, and a 96-point angular
 resolution for field extrema.
 
 DESC 0.17.1's `VMECIO.load` fits the half-grid `lmns` coefficients at full-grid
-radii. The benchmark refits just λ from `lmns_full`, which is available in
-these public wouts. It leaves DESC's objective unchanged. **Native** compares
+radii. For the comparison we refit just λ from `lmns_full`, which is available
+in these public wouts, without changing DESC's objective. **Native** compares
 the pinned wout to this fit. **Matched** resamples the corrected fit onto the
 VMEC radial mesh before calling JAX. No path re-solves the equilibrium.
 
@@ -48,10 +43,6 @@ drift terms alone changes Γ_c from `0.072799` to `0.069934`, matching DESC
 at the printed precision. The residual is therefore primarily in estimating
 radial derivatives, rather than evaluating the bounce integral. Resampling
 at 197 and 393 radial points reduces the matched result to `0.070203` and
-`0.070002`, respectively, against DESC's `0.069934` (reproduce with
-`--case boundary_1 --matched-radial-factor 2` or `4`). Marginal wells can
-still enter or leave a finite trace.
-
-Absolute tolerances against corrected DESC are 0.008 (native) and 0.004
-(matched), not convergence targets. Warm times are medians of three synchronized
-evaluations, excluding fitting, setup, and JIT compilation.
+`0.070002`, respectively, against DESC's `0.069934`. Marginal wells can still
+enter or leave a finite trace. These comparisons do not establish convergence
+in field-line length, pitch resolution, or VMEC resolution.
