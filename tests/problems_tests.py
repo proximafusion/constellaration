@@ -162,7 +162,7 @@ def test_candidate_pressure_reaches_forward_model(monkeypatch, metrics):
         assert ideal_mhd_parameters.toroidal_current.coefficients == [0.0]
         assert settings.qi_settings is not None
         assert settings.gamma_c_settings is not None
-        assert settings.gamma_c_surfaces == (0.5,)
+        assert settings.gamma_c_surfaces == (0.25,)
         return metrics, None
 
     monkeypatch.setattr(forward_model, "forward_model", evaluate)

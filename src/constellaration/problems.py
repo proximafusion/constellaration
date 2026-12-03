@@ -394,7 +394,7 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
         4. Edge magnetic mirror ratio <= 0.2.
         5. Maximum elongation <= 7.
         6. Conservative soft minimum of the normalized Mercier criterion > 0.
-        7. Mean Nemov Γ_c < 0.01 (by default at s = 0.5).
+        7. Mean Nemov Γ_c < 0.01 (by default at s = 0.25).
 
     There is no minimum beta or beta-peaking constraint.
     All bounds are enforced without a relative feasibility tolerance. Mercier
@@ -472,7 +472,7 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
         4. Edge magnetic mirror ratio <= 0.2.
         5. Maximum elongation <= 7.
         6. Conservative soft minimum of the normalized Mercier criterion > 0.
-        7. Mean Nemov Γ_c < 0.01 (by default at s = 0.5).
+        7. Mean Nemov Γ_c < 0.01 (by default at s = 0.25).
         8. VMEC volume-averaged beta >= 0.03.
         9. Beta peaking in [2.9, 3.1], inclusive. Beta peaking is axis beta
            divided by VMEC's volume-averaged beta.
