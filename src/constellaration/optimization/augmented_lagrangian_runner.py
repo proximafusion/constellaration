@@ -278,6 +278,8 @@ def _run(
     evaluate: Callable[[jax.Array], _Evaluation]
     if use_lbfgsb:
         forward_settings = settings.forward_model_settings
+        if isinstance(problem, problems._FiniteBetaQIStellarator):
+            forward_settings = problem._with_required_metrics(forward_settings)
         if not isinstance(
             problem,
             (
