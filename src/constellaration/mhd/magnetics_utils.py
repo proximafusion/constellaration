@@ -203,14 +203,16 @@ def minimum_normalized_magnetic_gradient_scale_length(
     equilibrium: vmec_utils.VmecppWOut,
     theta_phi: jt.Float[NpOrJaxArray, "n_poloidal_points n_toroidal_points 2"],
 ) -> jax.Array:
-    """Refine the best grid point to a stationary minimum on the periodic edge.
+    """Log-mean-exp soft minimum of the sampled edge gradient lengths.
 
-    This is a single-start search. At a smooth isolated minimum, the envelope
-    theorem gives the design derivative with the refined angles held fixed.
+    The temperature is 0.01 in normalized length units. With N samples,
+    the result is between the sampled minimum and that minimum plus
+    0.01 log(N); it does not bound the continuous minimum from below.
     """
-    return _refine_gradient_length(
-        _edge_gradient_inputs(equilibrium), jnp.asarray(theta_phi).reshape(-1, 2)
-    )
+    lengths = normalized_magnetic_gradient_scale_length(equilibrium, theta_phi)
+    temperature = 0.01
+    log_count = jnp.log(jnp.asarray(lengths.size, dtype=lengths.dtype))
+    return -temperature * (logsumexp(-lengths / temperature) - log_count)
 
 
 class _EdgeGradientInputs(NamedTuple):
@@ -234,54 +236,6 @@ def _edge_gradient_inputs(equilibrium: vmec_utils.VmecppWOut) -> _EdgeGradientIn
             for name in _EdgeGradientInputs._fields
         )
     )
-
-
-@jax.jit
-def _refine_gradient_length(data: _EdgeGradientInputs, grid: jax.Array) -> jax.Array:
-    length = _edge_gradient_length(data)
-    values = jax.vmap(length)(grid)
-    start = grid[jnp.argmin(values)]
-    value_and_grad = jax.value_and_grad(length)
-    hessian = jax.hessian(length)
-    # Include the current point so backtracking never increases the objective.
-    step_sizes = jnp.concatenate((jnp.zeros(1), 0.5 ** jnp.arange(8))).astype(
-        grid.dtype
-    )
-
-    def converged(value: jax.Array, gradient: jax.Array) -> jax.Array:
-        return jnp.linalg.norm(gradient, ord=jnp.inf) <= 1e-6 * jnp.abs(value)
-
-    def needs_step(state):
-        iteration, _, value, gradient = state
-        return (iteration < 12) & jnp.isfinite(value) & ~converged(value, gradient)
-
-    def step(state):
-        iteration, angles, _, gradient = state
-        curvature = hessian(angles)
-        positive = (curvature[0, 0] > 0) & (jnp.linalg.det(curvature) > 0)
-        direction = jax.lax.cond(
-            positive,
-            lambda: jnp.linalg.solve(curvature, gradient),
-            lambda: gradient,
-        )
-        # Cap the trial displacement at one radian before backtracking.
-        direction /= jnp.maximum(1, jnp.linalg.norm(direction))
-        candidates = angles - step_sizes[:, None] * direction
-        trials = jax.vmap(length)(candidates)
-        best = jnp.argmin(jnp.where(jnp.isfinite(trials), trials, jnp.inf))
-        angles = candidates[best]
-        value, gradient = value_and_grad(angles)
-        return iteration + 1, angles, value, gradient
-
-    start_value, start_gradient = value_and_grad(start)
-    _, angles, value, gradient = jax.lax.while_loop(
-        needs_step, step, (0, start, start_value, start_gradient)
-    )
-    # Do not present an envelope derivative at a failed refinement.
-    valid = (
-        ~jnp.any(jnp.isnan(values)) & jnp.isfinite(value) & converged(value, gradient)
-    )
-    return jnp.where(valid, length(jax.lax.stop_gradient(angles)), jnp.nan)
 
 
 def _edge_gradient_length(
