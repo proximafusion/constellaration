@@ -1,45 +1,73 @@
+"""Parse, check and score submissions. Every submission is a Design."""
+
 import json
 from pathlib import Path
 
+import pydantic
+from about import FINITE_BETA_PROBLEMS, MULTI_DESIGN_PROBLEMS, PROBLEM_TYPES
+
 from constellaration import problems
-from constellaration.geometry import surface_rz_fourier
-
-PROBLEM_TYPES = ["geometrical", "simple_to_build", "mhd_stable"]
 
 
-def load_boundary(data: str) -> surface_rz_fourier.SurfaceRZFourier:
-    return surface_rz_fourier.SurfaceRZFourier.model_validate_json(data)
+def _parse_design(value) -> problems.Design:
+    try:
+        return problems.Design.model_validate(value)
+    except pydantic.ValidationError as e:
+        first = str(e).splitlines()[0]
+        raise ValueError(f"Not a valid Design: {first}") from e
 
 
-def load_boundaries(data: str) -> list[surface_rz_fourier.SurfaceRZFourier]:
-    data_json = json.loads(data)
-    return [
-        surface_rz_fourier.SurfaceRZFourier.model_validate_json(b) for b in data_json
-    ]
+def load_designs(problem_type: str, raw: str) -> list[problems.Design]:
+    """The Designs in a submission: one, or a non-empty list for mhd_stable."""
+    if problem_type not in PROBLEM_TYPES:
+        raise ValueError(f"Unknown problem type: {problem_type}")
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Not a valid Design: {e}") from e
+    if problem_type in MULTI_DESIGN_PROBLEMS:
+        if not isinstance(value, list) or not value:
+            raise ValueError(f"{problem_type} takes a non-empty JSON list of Designs")
+        return [_parse_design(v) for v in value]
+    if isinstance(value, list):
+        raise ValueError(f"{problem_type} takes one Design object, not a list")
+    return [_parse_design(value)]
+
+
+def check_submission(problem_type: str, raw: str) -> list[problems.Design]:
+    """`load_designs`, then check that pressure is given only where it's scored."""
+    designs = load_designs(problem_type, raw)
+    if problem_type in FINITE_BETA_PROBLEMS:
+        if any(d.pressure is None for d in designs):
+            raise ValueError(f"{problem_type} requires a pressure profile")
+    elif any(d.pressure is not None for d in designs):
+        raise ValueError(f"{problem_type} evaluates the boundary only; remove pressure")
+    return designs
 
 
 def evaluate_problem(
     problem_type: str, input_file: str
 ) -> problems.EvaluationSingleObjective | problems.EvaluationMultiObjective:
-    with Path(input_file).open("r") as f:
-        raw = f.read()
-        data_dict = json.loads(raw)
-        data = data_dict["boundary_json"]
+    """Score the submission record in `input_file` on `problem_type`."""
+    record = json.loads(Path(input_file).read_text())
+    designs = check_submission(problem_type, record["boundary_json"])
+    design = designs[0]
 
     print("Starting evaluation.")
-
     match problem_type:
         case "geometrical":
-            boundary = load_boundary(data)
-            result = problems.GeometricalProblem().evaluate(boundary)
+            result = problems.GeometricalProblem().evaluate(design.boundary)
         case "simple_to_build":
-            boundary = load_boundary(data)
-            result = problems.SimpleToBuildQIStellarator().evaluate(boundary)
+            result = problems.SimpleToBuildQIStellarator().evaluate(design.boundary)
         case "mhd_stable":
-            boundaries = load_boundaries(data)
-            result = problems.MHDStableQIStellarator().evaluate(boundaries)
+            result = problems.MHDStableQIStellarator().evaluate(
+                [d.boundary for d in designs]
+            )
+        case "max_beta":
+            result = problems.MaximumBetaQIStellarator().evaluate(design)
+        case "simple_to_build_finite_beta":
+            result = problems.SimpleToBuildFiniteBetaQIStellarator().evaluate(design)
         case _:
             raise ValueError(f"Unknown problem type: {problem_type}")
-
     print("Finished evaluation.")
     return result

@@ -7,11 +7,19 @@ import pytest
 from datasets.exceptions import DatasetNotFoundError
 from leaderboard.explore import boundary
 
+BOUNDARY = {
+    "r_cos": [[0.0, 1.0, 0.1]],
+    "z_sin": [[0.0, 0.0, 0.1]],
+    "n_field_periods": 3,
+    "is_stellarator_symmetric": True,
+}
 
-def _result_file(tmp_path, problem_type):
+
+def _result_file(tmp_path, problem_type, design=None):
     path = tmp_path / "x_results.json"
+    design = design if design is not None else {"boundary": BOUNDARY}
     path.write_text(
-        json.dumps({"problem_type": problem_type, "boundary_json": "{}"}),
+        json.dumps({"problem_type": problem_type, "boundary_json": json.dumps(design)}),
     )
     return str(path)
 
@@ -26,12 +34,11 @@ def test_mhd_stable_raises_not_implemented(monkeypatch, tmp_path):
 def test_boundary_figure_plots_the_result_boundary(monkeypatch, tmp_path):
     path = _result_file(tmp_path, "geometrical")
     monkeypatch.setattr(boundary, "read_result_from_hub", lambda _name: path)
-    monkeypatch.setattr(boundary, "load_boundary", lambda raw: ("surface", raw))
-    monkeypatch.setattr(boundary, "plot_surface", lambda surface: ("figure", surface))
-    assert boundary.boundary_figure("x_results.json") == (
-        "figure",
-        ("surface", "{}"),
-    )
+    plotted = []
+    monkeypatch.setattr(boundary, "plot_surface", plotted.append)
+    boundary.boundary_figure("x_results.json")
+    (surface,) = plotted
+    assert surface.r_cos.tolist() == BOUNDARY["r_cos"]
 
 
 def test_result_filenames_lists_results(monkeypatch):
