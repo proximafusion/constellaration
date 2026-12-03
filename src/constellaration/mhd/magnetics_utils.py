@@ -125,18 +125,32 @@ def vacuum_well(
 def magnetic_mirror_ratio(
     equilibrium: vmec_utils.VmecppWOut,
 ) -> radial_profile.InterpolatedRadialProfile:
-    """Mirror ratio on the full grid, including the magnetic axis and edge."""
+    """Smooth mirror ratio on the full grid, including the axis and edge.
+
+    Use a temperature of 1e-4 times each surface's mean |B|. The normalized
+    log-sum-exp extrema are exact for a constant field and bound the sampled
+    range from the inside, so this is not a conservative upper bound.
+    """
     field = _magnetic_field_strength_nyquist_resolution(equilibrium)
-    high, low = field.max(axis=(1, 2)), field.min(axis=(1, 2))
+    axes = (1, 2)
+    mean = field.mean(axis=axes, keepdims=True)
+    temperature = 1e-4
+    scaled = (field - mean) / (temperature * mean)
+    log_count = jnp.log(jnp.asarray(field.shape[1] * field.shape[2], dtype=field.dtype))
+    # Center and normalize by the mean; add the unit offset back in the sum.
+    high = temperature * (logsumexp(scaled, axis=axes) - log_count)
+    low = -temperature * (logsumexp(-scaled, axis=axes) - log_count)
     return radial_profile.InterpolatedRadialProfile.model_construct(
         rho=jnp.sqrt(jnp.linspace(0, 1, field.shape[0])),
-        values=(high - low) / (high + low),
+        values=(high - low) / (2 + high + low),
     )
 
 
 def _magnetic_field_strength_nyquist_resolution(
     equilibrium: vmec_utils.VmecppWOut,
 ) -> jax.Array:
+    if equilibrium.lasym:
+        raise NotImplementedError("Only stellarator-symmetric fields are supported")
     (
         ntheta,
         nphi,
@@ -144,9 +158,7 @@ def _magnetic_field_strength_nyquist_resolution(
         equilibrium.mpol, equilibrium.ntor
     )
     theta = np.linspace(0, 2 * np.pi, ntheta)
-    phi = np.linspace(
-        0, 2 * np.pi / equilibrium.nfp / (1 + int(not equilibrium.lasym)), nphi
-    )
+    phi = np.linspace(0, np.pi / equilibrium.nfp, nphi)
     m, im = np.unique(equilibrium.xm_nyq, return_inverse=True)
     n, inn = np.unique(equilibrium.xn_nyq, return_inverse=True)
     theta_phase = jnp.asarray(theta[:, None]) * m
