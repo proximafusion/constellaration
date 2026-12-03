@@ -1,12 +1,12 @@
 import json
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 import vmecpp
 
 from constellaration import forward_model, initial_guess
-from constellaration.geometry import surface_utils
 from constellaration.mhd import ideal_mhd_parameters, magnetics_utils, vmec_utils
 from tests.equilibrium_reference_test import NAMES, REFERENCES
 from tests.utils.vmec_utils_test import (
@@ -181,29 +181,24 @@ def test_gradient_length_value(name):
     )
 
 
-@pytest.mark.parametrize("name", NAMES)
-def test_gradient_length_soft_minimum(name):
+def test_refined_soft_minimum_of_quadratic():
+    def soft_minimum(x):
+        center = jnp.array([x, -0.04])
+        seeds = jnp.array([[0.0, 0.0], [0.2, 0.0], [0.0, -0.2]])
+
+        def length(angles):
+            return 1.0 + jnp.sum((angles - center) ** 2)
+
+        return magnetics_utils._refined_soft_minimum(length, seeds)
+
     with vmecpp.enable_x64(True):
-        equilibrium = vmec_utils.VmecppWOut.model_construct(**pinned_case(name)[2])
-        points = surface_utils.make_theta_phi_grid(
-            64, 64, phi_upper_bound=2 * np.pi / equilibrium.nfp
-        )
-        lengths = np.asarray(
-            magnetics_utils.normalized_magnetic_gradient_scale_length(
-                equilibrium, points
-            )
-        )
-        soft_minimum = magnetics_utils.minimum_normalized_magnetic_gradient_scale_length
-        actual = soft_minimum(equilibrium, points)
-        repeated = soft_minimum(equilibrium, np.concatenate((points, points)))
-    smallest = lengths.min()
-    temperature = 0.01
-    expected = smallest - temperature * np.log(
-        np.exp((smallest - lengths) / temperature).mean()
-    )
-    assert smallest < actual < smallest + temperature * np.log(lengths.size)
+        actual, gradient = jax.jit(jax.value_and_grad(soft_minimum))(0.06)
+    # The first seed refines to the off-grid minimum of 1, with zero design
+    # derivative. Both other samples still contribute to the soft minimum.
+    weights = np.exp(-np.array([0.0, 0.0212, 0.0292]) / 0.01)
+    expected = 1 - 0.01 * np.log(weights.mean())
     np.testing.assert_allclose(actual, expected, rtol=1e-12)
-    np.testing.assert_allclose(repeated, actual, rtol=1e-12)
+    np.testing.assert_allclose(gradient, weights @ [0.0, -0.28, 0.12] / weights.sum())
 
 
 def test_gradient_length_derivative():
