@@ -1,5 +1,6 @@
 import json
 import types
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -68,3 +69,16 @@ def test_valid_design_uploaded_as_record(tmp_path, api):
     record, _kwargs = api.uploads[0]
     assert record["boundary_json"] == text
     assert record["problem_type"] == "geometrical"
+
+
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test_submission_time_is_naive_utc_without_deprecated_utcnow(tmp_path, api):
+    submit.submit_boundary(
+        "geometrical", _upload(tmp_path, json.dumps(VACUUM).encode()), "alice"
+    )
+    record, _kwargs = api.uploads[0]
+    stamp = datetime.fromisoformat(record["submission_time"])
+    # Same format as before: no UTC offset, so file names stay unchanged.
+    assert stamp.tzinfo is None
+    assert abs(datetime.now(UTC).replace(tzinfo=None) - stamp) < timedelta(minutes=1)
+    assert "+" not in record["submission_filename"]
