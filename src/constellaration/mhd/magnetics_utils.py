@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from typing import NamedTuple
+
 import jax
 import jax.numpy as jnp
 import jaxtyping as jt
@@ -190,11 +193,104 @@ def normalized_magnetic_gradient_scale_length(
     The radial jets and the Fourier Jacobian use the same extrapolation as the
     reporting metric. Angular and Cartesian derivatives are obtained by AD.
     """
-    theta, phi = theta_phi[..., 0], theta_phi[..., 1]
-    ns = equilibrium.rmnc.shape[1]
+    length = _edge_gradient_length(_edge_gradient_inputs(equilibrium))
+    return jax.vmap(length)(jnp.asarray(theta_phi).reshape(-1, 2)).reshape(
+        theta_phi.shape[:-1]
+    )
+
+
+def minimum_normalized_magnetic_gradient_scale_length(
+    equilibrium: vmec_utils.VmecppWOut,
+    theta_phi: jt.Float[NpOrJaxArray, "n_poloidal_points n_toroidal_points 2"],
+) -> jax.Array:
+    """Refine the best grid point to a stationary minimum on the periodic edge.
+
+    This is a single-start search. At a smooth isolated minimum, the envelope
+    theorem gives the design derivative with the refined angles held fixed.
+    """
+    return _refine_gradient_length(
+        _edge_gradient_inputs(equilibrium), jnp.asarray(theta_phi).reshape(-1, 2)
+    )
+
+
+class _EdgeGradientInputs(NamedTuple):
+    rmnc: jax.Array
+    zmns: jax.Array
+    bsupumnc: jax.Array
+    bsupvmnc: jax.Array
+    bmnc: jax.Array
+    gmnc: jax.Array
+    xm: jax.Array
+    xn: jax.Array
+    xm_nyq: jax.Array
+    xn_nyq: jax.Array
+    Aminor_p: jax.Array
+
+
+def _edge_gradient_inputs(equilibrium: vmec_utils.VmecppWOut) -> _EdgeGradientInputs:
+    return _EdgeGradientInputs(
+        *(
+            jnp.asarray(getattr(equilibrium, name))
+            for name in _EdgeGradientInputs._fields
+        )
+    )
+
+
+@jax.jit
+def _refine_gradient_length(data: _EdgeGradientInputs, grid: jax.Array) -> jax.Array:
+    length = _edge_gradient_length(data)
+    values = jax.vmap(length)(grid)
+    start = grid[jnp.argmin(values)]
+    value_and_grad = jax.value_and_grad(length)
+    hessian = jax.hessian(length)
+    # Include the current point so backtracking never increases the objective.
+    step_sizes = jnp.concatenate((jnp.zeros(1), 0.5 ** jnp.arange(8))).astype(
+        grid.dtype
+    )
+
+    def converged(value: jax.Array, gradient: jax.Array) -> jax.Array:
+        return jnp.linalg.norm(gradient, ord=jnp.inf) <= 1e-6 * jnp.abs(value)
+
+    def needs_step(state):
+        iteration, _, value, gradient = state
+        return (iteration < 12) & jnp.isfinite(value) & ~converged(value, gradient)
+
+    def step(state):
+        iteration, angles, _, gradient = state
+        curvature = hessian(angles)
+        positive = (curvature[0, 0] > 0) & (jnp.linalg.det(curvature) > 0)
+        direction = jax.lax.cond(
+            positive,
+            lambda: jnp.linalg.solve(curvature, gradient),
+            lambda: gradient,
+        )
+        # Cap the trial displacement at one radian before backtracking.
+        direction /= jnp.maximum(1, jnp.linalg.norm(direction))
+        candidates = angles - step_sizes[:, None] * direction
+        trials = jax.vmap(length)(candidates)
+        best = jnp.argmin(jnp.where(jnp.isfinite(trials), trials, jnp.inf))
+        angles = candidates[best]
+        value, gradient = value_and_grad(angles)
+        return iteration + 1, angles, value, gradient
+
+    start_value, start_gradient = value_and_grad(start)
+    _, angles, value, gradient = jax.lax.while_loop(
+        needs_step, step, (0, start, start_value, start_gradient)
+    )
+    # Do not present an envelope derivative at a failed refinement.
+    valid = (
+        ~jnp.any(jnp.isnan(values)) & jnp.isfinite(value) & converged(value, gradient)
+    )
+    return jnp.where(valid, length(jax.lax.stop_gradient(angles)), jnp.nan)
+
+
+def _edge_gradient_length(
+    data: _EdgeGradientInputs,
+) -> Callable[[jax.Array], jax.Array]:
+    ns = data.rmnc.shape[1]
     ds = 1 / (ns - 1)
-    m, n = equilibrium.xm, equilibrium.xn
-    mn, nn = equilibrium.xm_nyq, equilibrium.xn_nyq
+    m, n = data.xm, data.xn
+    mn, nn = data.xm_nyq, data.xn_nyq
 
     def full_jet(coeff):
         return coeff[:, -1], coeff[:, -4:] @ jnp.array([-1 / 3, 1.5, -3, 11 / 6]) / ds
@@ -206,12 +302,12 @@ def normalized_magnetic_gradient_scale_length(
         derivative = coeff[:, -4:] @ jnp.array([-1 / 8, 11 / 8, -27 / 8, 17 / 8]) / ds
         return half_value(coeff), derivative
 
-    r, dr = full_jet(equilibrium.rmnc)
-    z, dz = full_jet(equilibrium.zmns)
-    bu, dbu = half_jet(equilibrium.bsupumnc)
-    bv, dbv = half_jet(equilibrium.bsupvmnc)
-    mod_b = half_value(equilibrium.bmnc)
-    jac = half_value(equilibrium.gmnc)
+    r, dr = full_jet(data.rmnc)
+    z, dz = full_jet(data.zmns)
+    bu, dbu = half_jet(data.bsupumnc)
+    bv, dbv = half_jet(data.bsupvmnc)
+    mod_b = half_value(data.bmnc)
+    jac = half_value(data.gmnc)
 
     def position(q):
         offset, t, p = q
@@ -230,7 +326,8 @@ def normalized_magnetic_gradient_scale_length(
         )
         return basis(q) @ contravariant
 
-    def length(t, p):
+    def length(angles: jax.Array) -> jax.Array:
+        t, p = angles
         q = jnp.array([0, t, p])
         e_s, e_theta, e_phi = basis(q).T
         cos = jnp.cos(mn * t - nn * p)
@@ -244,10 +341,6 @@ def normalized_magnetic_gradient_scale_length(
             )
         )
         grad_b = jax.jacfwd(field)(q) @ gradients
-        return (
-            jnp.sqrt(2)
-            * (mod_b @ cos)
-            / (equilibrium.Aminor_p * jnp.linalg.norm(grad_b))
-        )
+        return jnp.sqrt(2) * (mod_b @ cos) / (data.Aminor_p * jnp.linalg.norm(grad_b))
 
-    return jax.vmap(length)(theta.flatten(), phi.flatten()).reshape(theta.shape)
+    return length
