@@ -1,6 +1,5 @@
 import pathlib
 
-import booz_xform
 import matplotlib as mpl
 import matplotlib.figure as mpl_figure
 import matplotlib.pyplot as plt
@@ -8,7 +7,6 @@ import numpy as np
 from matplotlib import axes
 from plotly import graph_objects as go
 from scipy import interpolate
-from simsopt import mhd
 
 from constellaration.boozer import boozer as boozer_module
 from constellaration.geometry import surface_rz_fourier, surface_utils
@@ -99,6 +97,28 @@ def plot_boundary(
     return _ax
 
 
+def _boozer_field_on_grid(
+    spectrum: boozer_module.BoozerOutput, theta: np.ndarray, phi: np.ndarray
+) -> np.ndarray:
+    m, im = np.unique(spectrum.xm_b, return_inverse=True)
+    n, inn = np.unique(spectrum.xn_b, return_inverse=True)
+    t, p = theta[:, None] * m, phi[:, None] * n
+    ct, st = np.cos(t), np.sin(t)
+    cp, sp = np.cos(p).T, np.sin(p).T
+
+    def mode_grid(coefficients: np.ndarray) -> np.ndarray:
+        grid = np.zeros((coefficients.shape[1], m.size, n.size), coefficients.dtype)
+        grid[:, im, inn] = coefficients.T
+        return grid
+
+    c = mode_grid(spectrum.bmnc_b)
+    field = (ct @ c) @ cp + (st @ c) @ sp
+    if not spectrum.is_stellarator_symmetric:
+        s = mode_grid(spectrum.bmns_b)
+        field += (st @ s) @ cp - (ct @ s) @ sp
+    return np.moveaxis(field, 0, -1)
+
+
 def plot_boozer_surfaces(
     equilibrium: vmec_utils.VmecppWOut,
     settings: boozer_module.BoozerSettings | None = None,
@@ -107,23 +127,19 @@ def plot_boozer_surfaces(
     """Creates Boozer surface plots."""
     if settings is None:
         settings = boozer_module.BoozerSettings()
-    vmec = vmec_utils.as_simsopt_vmec(equilibrium)
-    boozer = mhd.Boozer(
-        equil=vmec,
-        mpol=settings.n_poloidal_modes,
-        ntor=settings.max_toroidal_mode,
-        verbose=settings.verbose,
-    )
-    if settings.normalized_toroidal_flux is not None:
-        boozer.register(settings.normalized_toroidal_flux)
-
-    boozer.run()
+    spectrum = boozer_module.run_boozer(equilibrium, settings)
+    theta = np.linspace(0, 2 * np.pi, 50)
+    phi = np.linspace(0, 2 * np.pi / spectrum.n_field_periods, 90)
+    field = _boozer_field_on_grid(spectrum, theta, phi)
 
     figures = []
-    for js in range(len(boozer.bx.compute_surfs)):
-        plt.figure()
-        booz_xform.surfplot(b=boozer.bx, js=js, fill=False)
-        fig = plt.gcf()
+    for js, s in enumerate(spectrum.boozer_normalized_toroidal_flux):
+        fig, ax = plt.subplots()
+        cs = ax.contour(phi, theta, field[:, :, js], levels=25)
+        fig.colorbar(cs, ax=ax)
+        ax.set_xlabel(r"Boozer toroidal angle $\varphi$")
+        ax.set_ylabel(r"Boozer poloidal angle $\theta$")
+        ax.set_title(f"|B| on surface s={s:.4f}")
         figures.append(fig)
 
     if save_dir_path is not None:
