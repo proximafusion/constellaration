@@ -39,7 +39,7 @@ def minimum_normalized_mercier_criterion(
     return jnp.where(jnp.all(jnp.isfinite(values)), minimum, jnp.nan)
 
 
-def mirror_ratio_well(axis, edge) -> jax.Array:
+def mirror_ratio_well(axis: float, edge: float) -> float:
     r"""Return the unsigned normalized difference of edge and axis mirror ratios.
 
     The metric :math:`2|M_\mathrm{edge}-M_\mathrm{axis}|/
@@ -57,10 +57,10 @@ def mirror_ratio_well(axis, edge) -> jax.Array:
         The dimensionless well, or infinity if the denominator is nonfinite or
         no larger than 1e-14.
     """
-    denominator = jnp.asarray(axis + edge)
-    valid = jnp.isfinite(denominator) & (denominator > 1e-14)
-    safe_denominator = jax.lax.select(valid, denominator, jnp.ones_like(denominator))
-    return jnp.where(valid, 2 * jnp.abs(edge - axis) / safe_denominator, jnp.inf)
+    denominator = axis + edge
+    if not np.isfinite(denominator) or denominator <= 1e-14:
+        return float(np.inf)
+    return float(2 * abs(edge - axis) / denominator)
 
 
 def beta_peaking_factor(equilibrium: vmec_utils.VmecppWOut) -> jax.Array | None:
