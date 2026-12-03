@@ -31,7 +31,9 @@ This file is the Space's README: the sync workflow copies it to the root
 The Space runs `hugging_face_competition/app.py` from the repository root on
 the gradio SDK, and imports `constellaration` from `src/` (it is not
 installed). `app.py` builds the page and wires the tabs; submission and
-scoring live in `submit.py`, `evaluation.py` and `utils.py`.
+scoring live in `submit.py`, `evaluation.py` and `utils.py`. Every submission
+is a `constellaration.problems.Design` (a boundary and an optional pressure
+profile); `evaluation.py` checks it and passes each problem what it scores.
 
 - `leaderboard/display/`: the leaderboard table (`leaderboard.py`, a local
   replacement for `gradio-leaderboard`), the Proxima Fusion theme and header

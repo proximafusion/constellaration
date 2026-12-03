@@ -24,11 +24,27 @@ def _result_file(tmp_path, problem_type, design=None):
     return str(path)
 
 
-def test_mhd_stable_raises_not_implemented(monkeypatch, tmp_path):
-    path = _result_file(tmp_path, "mhd_stable")
+def test_mhd_stable_plots_first_design(monkeypatch, tmp_path):
+    second = dict(BOUNDARY, r_cos=[[0.0, 2.0, 0.1]])
+    designs = [{"boundary": BOUNDARY}, {"boundary": second}]
+    path = _result_file(tmp_path, "mhd_stable", designs)
     monkeypatch.setattr(boundary, "read_result_from_hub", lambda _name: path)
-    with pytest.raises(gr.Error, match="mhd_stable"):
-        boundary.boundary_figure("x_results.json")
+    plotted = []
+    monkeypatch.setattr(boundary, "plot_surface", plotted.append)
+    boundary.boundary_figure("x_results.json")
+    (surface,) = plotted
+    assert surface.r_cos.tolist() == BOUNDARY["r_cos"]
+
+
+def test_finite_beta_plots_design_boundary(monkeypatch, tmp_path):
+    design = {"boundary": BOUNDARY, "pressure": {"axis_pressure": 1e4}}
+    path = _result_file(tmp_path, "max_beta", design)
+    monkeypatch.setattr(boundary, "read_result_from_hub", lambda _name: path)
+    plotted = []
+    monkeypatch.setattr(boundary, "plot_surface", plotted.append)
+    boundary.boundary_figure("x_results.json")
+    (surface,) = plotted
+    assert surface.r_cos.tolist() == BOUNDARY["r_cos"]
 
 
 def test_boundary_figure_plots_the_result_boundary(monkeypatch, tmp_path):
