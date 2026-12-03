@@ -31,7 +31,7 @@ class ConstellarationMetrics(pydantic.BaseModel):
     vacuum_well: float
 
     minimum_normalized_magnetic_gradient_scale_length: float
-    """Soft minimum of the normalized gradient length sampled at the edge."""
+    """Normalized edge gradient-length minimum estimated with Newton refinement."""
 
     minimum_normalized_mercier_criterion: float | None = None
     magnetic_mirror_ratio_well: float | None = None
