@@ -12,6 +12,67 @@ from constellaration.mhd import vmec_utils
 from constellaration.omnigeneity import gamma_c
 
 
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_pest_root_uses_implicit_derivative(dtype):
+    with enable_x64(True):
+        target = jnp.asarray(1.0, dtype=dtype)
+
+        def invert(amplitude):
+            return gamma_c._invert_pest(
+                target, jnp.atleast_1d(amplitude), jnp.ones(1, dtype=dtype), 0
+            )
+
+        amplitude = jnp.asarray(0.95, dtype=dtype)
+        (theta, converged), derivative = jax.jit(
+            jax.value_and_grad(invert, has_aux=True)
+        )(amplitude)
+        assert converged
+        assert theta + amplitude * jnp.sin(theta) == pytest.approx(1.0)
+        assert derivative == pytest.approx(
+            float(-jnp.sin(theta) / (1 + amplitude * jnp.cos(theta))), rel=1e-6
+        )
+
+
+def test_soft_field_extrema_bound():
+    field = jnp.linspace(0.5, 1.5, 128)
+    lo, hi = gamma_c._soft_field_extrema(field)
+    tolerance = 1e-4 * field.mean()
+    assert 0 < lo - field.min() <= tolerance
+    assert 0 < field.max() - hi <= tolerance
+    np.testing.assert_allclose(gamma_c._soft_field_extrema(2 * field), (2 * lo, 2 * hi))
+
+
+def test_soft_well_geometry_blends_two_equal_minima():
+    from interpax import CubicHermiteSpline
+
+    with enable_x64(True):
+        phi = jnp.linspace(0, 4, 30)
+        x = phi - 2
+        geometry = phi[None, None, :]
+        start = jnp.zeros((1, 1, 1, 2))
+        end = start.at[..., 0].set(4)
+
+        def evaluate(tilt):
+            b = 1 + (x**2 - 1) ** 2 / 16 + tilt * x
+            db = x * (x**2 - 1) / 4 + tilt
+            coefficients = CubicHermiteSpline(phi, b, db, check=False).c.T
+            return gamma_c._soft_well_geometry(
+                coefficients[None, None],
+                geometry,
+                (start, end),
+                jnp.array([[1.5]]),
+                phi,
+            )[0, 0, 0, 0]
+
+        value, slope = jax.jit(jax.value_and_grad(evaluate))(0.0)
+        h = 1e-7
+        assert value == pytest.approx(2.0)
+        assert slope < 0
+        assert slope == pytest.approx(
+            float((evaluate(h) - evaluate(-h)) / (2 * h)), rel=1e-4
+        )
+
+
 def test_pinned_nemov_gamma_c():
     path = Path(__file__).parents[1] / "metrics_references" / "boundary_2" / "wout.nc"
     wout = vmec_utils.vmecppwout_from_wout(vmec_utils.VmecppWOut.from_wout_file(path))

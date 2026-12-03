@@ -5,6 +5,7 @@ and its JAX ``Bounce1D`` quadrature. Derivatives are local to the sampled
 complete wells; a well entering or leaving a finite trace can cause a jump.
 """
 
+import math
 from collections.abc import Callable, Sequence
 from typing import cast
 
@@ -14,6 +15,8 @@ import numpy as np
 import pydantic
 
 from constellaration.mhd import vmec_radial, vmec_utils
+
+_EXTREMA_RTOL = 1e-4
 
 
 class GammaCSettings(pydantic.BaseModel, frozen=True):
@@ -39,8 +42,9 @@ def make_gamma_c(
     Returns ``(s, evaluate)`` where ``s`` is normalized toroidal flux. Use
     surfaces in 0 < s <= 1 and pass wouts with the same mode layout and radial grid.
     At the edge, half-grid quantities use one-sided cubic extrapolation.
-    Evaluate with JAX x64 enabled. Invalid PEST traces or well overflow yield
-    NaN on the affected surface.
+    Soft extrema use a relative field tolerance of 1e-4. Changes in complete
+    bounce-well topology remain nonsmooth. Evaluate with JAX x64 enabled.
+    Invalid PEST traces or well overflow yield NaN on the affected surface.
     VMEC's geometry, stream function and iota are interpolated on their native
     radial grids. The field is reconstructed as ∇ψ × ∇α, with ψ = Φ/(2π).
     """
@@ -112,16 +116,12 @@ def make_gamma_c(
         def sample(s, alpha, phi):
             target = alpha + iota(s) * phi
 
-            def step(_, theta):
-                q = jnp.array([s, theta, phi])
-                return theta - (pest(q) - target) / jax.grad(pest)(q)[1]
-
-            theta = jax.lax.fori_loop(0, 8, step, target)
+            coefficients = vmec_radial.interpolate(lmns, s, half=True)
+            theta, converged = _invert_pest(target, coefficients, m, n * phi)
             q = jnp.array([s, theta, phi])
             derivative, aux = jax.jacfwd(magnetic, has_aux=True)(q)
             values, grad_s, grad_phi, e_alpha, fixed_pest, along_line, v_theta = aux
-            # A failed inversion must not produce an apparently feasible Γ_c.
-            valid = (jnp.abs(pest(q) - target) < 1e-10) & (v_theta > 0)
+            valid = converged & (v_theta > 0)
             strength, b_phi = values[:2]
             tangent = values[2:]
             speed = jnp.linalg.norm(tangent)
@@ -160,7 +160,8 @@ def make_gamma_c(
             extrema = jax.vmap(lambda t, p: magnetic(jnp.array([surface, t, p]))[0][0])(
                 extrema_theta.ravel(), extrema_phi.ravel()
             )
-            return (*samples, jnp.all(valid), extrema.min(), extrema.max())
+            lo, hi = _soft_field_extrema(extrema)
+            return (*samples, jnp.all(valid), lo, hi)
 
         (
             strength,
@@ -201,7 +202,7 @@ def make_gamma_c(
                 points=points,
             ),
         )
-        poloidal *= cast(jax.Array, bounce.interp_to_argmin(geometry, points))
+        poloidal *= _soft_well_geometry(bounce._B, geometry, points, pitch_inv, phi)
         poloidal = jnp.where((radial == 0) & (poloidal == 0), 1.0, poloidal)
         angle = jnp.arctan2(jnp.abs(radial), jnp.abs(poloidal))
         average = jnp.sum(time * angle**2, axis=-1).mean(axis=-2)
@@ -217,6 +218,106 @@ def make_gamma_c(
         return kernel(wout.rmnc, wout.zmns, wout.lmns, wout.iotas, wout.phi[-1])
 
     return s, evaluate
+
+
+def _invert_pest(target, coefficients, m, toroidal_phase):
+    """Invert θ + λ with bracketed Newton steps and an implicit derivative."""
+
+    def residual(theta):
+        return (theta - target) + coefficients @ jnp.sin(m * theta - toroidal_phase)
+
+    tolerance = 4 * jnp.finfo(target.dtype).eps * jnp.maximum(1, jnp.abs(target))
+    # |λ| is bounded by the sum of its Fourier amplitudes.
+    radius = jnp.sum(jnp.abs(coefficients)) + tolerance
+
+    def solve(f, start):
+        def needs_step(state):
+            iteration, _, _, _, value = state
+            return (iteration < 64) & (jnp.abs(value) > tolerance)
+
+        def step(state):
+            iteration, lo, hi, theta, value = state
+            lo = jnp.where(value < 0, theta, lo)
+            hi = jnp.where(value > 0, theta, hi)
+            slope = jax.grad(f)(theta)
+            newton = theta - value / jnp.where(slope > 0, slope, 1)
+            use_newton = (slope > 0) & (newton > lo) & (newton < hi)
+            theta = jnp.where(use_newton, newton, lo + (hi - lo) / 2)
+            return iteration + 1, lo, hi, theta, f(theta)
+
+        return jax.lax.while_loop(
+            needs_step, step, (0, start - radius, start + radius, start, f(start))
+        )[3]
+
+    def tangent_solve(slope, rhs):
+        return rhs / slope(jnp.ones_like(rhs))
+
+    theta = jax.lax.custom_root(residual, target, solve, tangent_solve)
+    # Leave room for roundoff when the residual is re-evaluated outside XLA's loop.
+    return theta, jnp.abs(residual(theta)) <= 4 * tolerance
+
+
+def _soft_field_extrema(field):
+    # Normalized log-sum-exp bounds each sampled extremum's error by
+    # 1e-4 of the mean field and is exact on a constant field.
+    mean = field.mean()
+    log_count = math.log(field.size)
+    temperature = _EXTREMA_RTOL * mean / log_count
+    scaled = (field - mean) / temperature
+    lo = mean - temperature * (jax.scipy.special.logsumexp(-scaled) - log_count)
+    hi = mean + temperature * (jax.scipy.special.logsumexp(scaled) - log_count)
+    return lo, hi
+
+
+def _soft_well_geometry(
+    field: jax.Array,
+    geometry: jax.Array,
+    points: tuple[jax.Array, jax.Array],
+    pitch_inv: jax.Array,
+    phi: jax.Array,
+) -> jax.Array:
+    from desc.integrals import _bounce_utils
+    from desc.integrals._interp_utils import interp1d_vec
+
+    # Use the same Hermite spline and geometry interpolation as Bounce1D's
+    # interp_to_argmin, but blend stationary points by their field strength.
+    extrema, strength = cast(
+        tuple[jax.Array, jax.Array],
+        _bounce_utils.get_extrema(  # pyright: ignore[reportAttributeAccessIssue]
+            phi,
+            field,
+            field[..., :3] * jnp.array([3, 2, 1]),
+            sentinel=-2 * phi[-1],
+        ),
+    )
+    # Keep spline minima. Use half-open intervals to count roots at knots once.
+    local = extrema.reshape(*field.shape[:-1], -1) - phi[:-1, None]
+    minima = (local < jnp.diff(phi)[:, None]) & (
+        6 * field[..., 0, None] * local + 2 * field[..., 1, None] > 0
+    )
+    values = interp1d_vec(jnp.maximum(extrema, 0), phi, geometry, method="cubic")
+    start, end = points
+    x = extrema[..., None, None, :]
+    inside = (start[..., None] < x) & (x < end[..., None])
+    inside &= minima.reshape(extrema.shape)[..., None, None, :]
+    # The Boltzmann-weighted field lies within T log(N) of the minimum.
+    # B at the bounce is the field scale for this pitch.
+    temperature = _EXTREMA_RTOL * pitch_inv / math.log(extrema.shape[-1])
+    logits = -strength[..., None, None, :] / temperature[:, None, :, None, None]
+    # Avoid an all -inf softmax for padded wells.
+    logits = jnp.where(inside, logits, -jnp.inf)
+    has_minimum = jnp.any(inside, axis=-1, keepdims=True)
+    logits = jnp.where(has_minimum, logits, 0)
+    weights = cast(jax.Array, jax.nn.softmax(logits, axis=-1))
+    soft_geometry = cast(
+        jax.Array,
+        jnp.sum(jnp.where(inside, weights, 0) * values[..., None, None, :], axis=-1),
+    )
+    # Flat or numerically degenerate wells need not have an isolated minimum.
+    midpoint = ((start + end) / 2).reshape(*geometry.shape[:-1], -1)
+    fallback = cast(jax.Array, interp1d_vec(midpoint, phi, geometry, method="cubic"))
+    fallback = fallback.reshape(start.shape)
+    return jnp.where(has_minimum[..., 0], soft_geometry, fallback)
 
 
 def _parallel_speed(b, pitch):
