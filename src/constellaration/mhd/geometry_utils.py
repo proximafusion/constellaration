@@ -23,18 +23,15 @@ def max_elongation(
     n_poloidal_points: int,
     n_toroidal_points: int,
 ) -> jax.Array:
-    """Maximum perimeter/area ellipse elongation over sampled axis-normal sections.
-
-    Unlike the legacy polygon, periodic quadrature integrates the perimeter
-    and area from the tangent of each section, avoiding a zero-length edge.
-    """
+    """Refine the best sampled axis-normal ellipse elongation over one period."""
     if equilibrium.lasym:
         raise NotImplementedError("Non-stellarator symmetric equilibria not supported.")
     xm, xn = equilibrium.xm, equilibrium.xn
     nfp = equilibrium.nfp
     n_theta = max(64, n_poloidal_points)
     theta = 2 * jnp.pi * jnp.arange(n_theta) / n_theta
-    phi_grid = jnp.linspace(0, 2 * jnp.pi / nfp, n_toroidal_points)
+    period = 2 * jnp.pi / nfp
+    phi_grid = jnp.linspace(0, period, n_toroidal_points, endpoint=False)
     r_edge, z_edge = equilibrium.rmnc[:, -1], equilibrium.zmns[:, -1]
     r_axis, z_axis = equilibrium.raxis_cc, equilibrium.zaxis_cs
     n_axis = xn[: r_axis.size]
@@ -53,7 +50,8 @@ def max_elongation(
             r_edge @ c, z_edge @ s, -(r_edge * xn) @ s, (z_edge * xn) @ c, p
         )
 
-    def section(phi):
+    def section_ratio(phi):
+        phi = phi % period
         c, s = jnp.cos(n_axis * phi), jnp.sin(n_axis * phi)
         origin, axis_tangent = cylindrical(
             r_axis @ c, z_axis @ s, -(r_axis * n_axis) @ s, (z_axis * n_axis) @ c, phi
@@ -80,11 +78,56 @@ def max_elongation(
         pos, tangent = jax.vmap(sample)(theta)
         perimeter = 2 * jnp.pi * jnp.mean(jnp.linalg.norm(tangent, axis=1))
         area = jnp.pi * jnp.abs(jnp.mean(jnp.cross(pos, tangent) @ direction))
-        ratio = perimeter / jnp.sqrt(4 * jnp.pi * area)
-        elongation = jnp.exp(jnp.interp(ratio, _PERIMETER_RATIO, _LOG_ELONGATION))
-        return jnp.where(ratio <= _PERIMETER_RATIO[-1], elongation, jnp.nan)
+        return perimeter / jnp.sqrt(4 * jnp.pi * area)
 
-    return jnp.max(jax.vmap(section)(phi_grid))
+    # The ratio increases monotonically with elongation. Refine it before
+    # applying the interpolated inverse, using the sampled peak as a fallback.
+    sampled = jax.lax.stop_gradient(jax.vmap(section_ratio)(phi_grid))
+    best = jnp.argmax(sampled)
+    center = phi_grid[best]
+    spacing = period / n_toroidal_points
+    peak = _golden_section_maximum(section_ratio, center - spacing, center + spacing)
+    peak = jax.lax.stop_gradient(peak)
+    refined = section_ratio(peak)
+    angle = jnp.where(refined > sampled[best], peak, center)
+    # Envelope derivative at an isolated peak: only the section depends on the design.
+    ratio = section_ratio(jax.lax.stop_gradient(angle))
+    elongation = jnp.exp(jnp.interp(ratio, _PERIMETER_RATIO, _LOG_ELONGATION))
+    valid = jnp.all(jnp.isfinite(sampled)) & jnp.isfinite(refined)
+    return jnp.where(valid & (ratio <= _PERIMETER_RATIO[-1]), elongation, jnp.nan)
+
+
+def _golden_section_maximum(
+    evaluate: Callable[[jax.Array], jax.Array], lo: jax.Array, hi: jax.Array
+) -> jax.Array:
+    """Locate a local peak in a bracket, reusing one evaluation per step."""
+    fraction = (np.sqrt(5) - 1) / 2
+    tolerance = max(1e-6, 32 * float(jnp.finfo(lo.dtype).eps))
+    x, y = hi - fraction * (hi - lo), lo + fraction * (hi - lo)
+
+    def searching(state):
+        lo, hi, _, _, fx, fy = state
+        return (hi - lo > tolerance) & jnp.isfinite(fx) & jnp.isfinite(fy)
+
+    def step(state):
+        lo, hi, x, y, fx, fy = state
+
+        def keep_left():
+            new = y - fraction * (y - lo)
+            return lo, y, new, x, evaluate(new), fx
+
+        def keep_right():
+            new = x + fraction * (hi - x)
+            return x, hi, y, new, fy, evaluate(new)
+
+        return jax.lax.cond(fx >= fy, keep_left, keep_right)
+
+    lo, hi, _, _, fx, fy = jax.lax.while_loop(
+        searching, step, (lo, hi, x, y, evaluate(x), evaluate(y))
+    )
+    return jax.lax.select(
+        jnp.isfinite(fx) & jnp.isfinite(fy), (lo + hi) / 2, jnp.full_like(lo, jnp.nan)
+    )
 
 
 def average_triangularity(

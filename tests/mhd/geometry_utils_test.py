@@ -132,28 +132,28 @@ def test_boundary_geometry_gradients(name):
                 )
 
 
-def test_max_elongation_of_toroidally_varying_ellipses():
-    # The circular axis has planar normal sections with horizontal semiaxis a
-    # and vertical semiaxis b0 + b1*cos(3*phi). The tallest is at phi=pi/3.
-    a, b0 = 0.25, 0.6
+def test_max_elongation_refines_an_off_grid_ellipse():
+    # Semiaxes a and b(phi) = b0 + b1*cos(3*phi) - c*cos(6*phi).
+    # The maximum is at cos(3*phi) = b1/(4*c), off the eight-point grid.
+    a, b0, b1, c = 0.25, 0.6, 0.2, 0.1
 
     def elongation(b1):
         wout = vmec_utils.VmecppWOut.model_construct(
             lasym=False,
             nfp=3,
-            xm=np.array([0, 0, 1, 1, 1]),
-            xn=np.array([0, 3, -3, 0, 3]),
-            rmnc=jnp.array([10.0, 0.0, 0.0, a, 0.0])[:, None],
-            zmns=jnp.array([0.0, 0.0, b1 / 2, b0, b1 / 2])[:, None],
-            raxis_cc=jnp.array([10.0, 0.0]),
-            zaxis_cs=jnp.zeros(2),
+            xm=np.array([0, 1, 1, 1, 1, 1]),
+            xn=np.array([0, -6, -3, 0, 3, 6]),
+            rmnc=jnp.array([10.0, 0.0, 0.0, a, 0.0, 0.0])[:, None],
+            zmns=jnp.array([0.0, -c / 2, b1 / 2, b0, b1 / 2, -c / 2])[:, None],
+            raxis_cc=jnp.array([10.0]),
+            zaxis_cs=jnp.zeros(1),
         )
-        return geometry_utils.max_elongation(wout, 128, 7)
+        return geometry_utils.max_elongation(wout, 128, 8)
 
     with vmecpp.enable_x64(True):
-        value, gradient = jax.jit(jax.value_and_grad(elongation))(-0.2)
-    np.testing.assert_allclose(value, (b0 + 0.2) / a, rtol=3e-8)
-    np.testing.assert_allclose(gradient, -1 / a, rtol=5e-4)
+        value, gradient = jax.jit(jax.value_and_grad(elongation))(b1)
+    np.testing.assert_allclose(value, (b0 + c + b1**2 / (8 * c)) / a, rtol=3e-8)
+    np.testing.assert_allclose(gradient, b1 / (4 * c * a), rtol=5e-4)
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -165,12 +165,13 @@ def test_elongation_value(name):
     expected = json.loads((REFERENCES / name / "metrics.json").read_text())
     # Continuous perimeter and area quadrature replaces the legacy polygon.
     np.testing.assert_allclose(actual, expected["max_elongation"], rtol=0.045)
+    # Reference: the unrefined maximum on a dense, 1025-point toroidal grid.
     np.testing.assert_allclose(
         actual,
-        {"boundary_1": 6.76411628, "boundary_2": 6.71931483, "finite_beta": 2.86350131}[
+        {"boundary_1": 6.76894361, "boundary_2": 6.78196069, "finite_beta": 2.91717022}[
             name
         ],
-        rtol=1e-7,
+        rtol=3e-6,
     )
 
 
