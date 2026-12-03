@@ -8,14 +8,9 @@ from about import PROBLEM_TYPES, results_repo
 from datasets import load_dataset
 from evaluation import evaluate_problem, load_boundary
 from huggingface_hub import HfApi
+from leaderboard.display.formatting import make_results_link, make_user_link
 from submit import submit_boundary
-from utils import (
-    make_boundary_clickable,
-    make_user_clickable,
-    read_result_from_hub,
-    read_submission_from_hub,
-    write_results,
-)
+from utils import read_result_from_hub, read_submission_from_hub, write_results
 from visualize import make_visual
 
 
@@ -72,7 +67,7 @@ def get_leaderboard() -> pd.DataFrame:
     full_df = pd.DataFrame(ds)
     full_df["full results"] = (
         full_df["result_filename"]
-        .apply(lambda x: make_boundary_clickable(x))
+        .apply(lambda x: make_results_link(results_repo, x))
         .astype(str)
     )
 
@@ -81,9 +76,7 @@ def get_leaderboard() -> pd.DataFrame:
     )
     columns = ["submission time", "problem type", "user", "score", "full results"]
     to_show = pd.DataFrame(full_df.loc[full_df["user"] != "test", columns])
-    to_show["user"] = (
-        to_show["user"].apply(lambda x: make_user_clickable(x)).astype(str)
-    )
+    to_show["user"] = to_show["user"].apply(lambda x: make_user_link(x)).astype(str)
 
     return to_show
 
