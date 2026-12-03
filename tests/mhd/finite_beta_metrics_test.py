@@ -7,6 +7,7 @@ import pytest
 import vmecpp
 
 from constellaration import forward_model, initial_guess
+from constellaration.geometry import surface_utils
 from constellaration.mhd import ideal_mhd_parameters, magnetics_utils, vmec_utils
 from tests.equilibrium_reference_test import NAMES, REFERENCES
 from tests.utils.vmec_utils_test import (
@@ -181,24 +182,35 @@ def test_gradient_length_value(name):
     )
 
 
-def test_refined_soft_minimum_of_quadratic():
-    def soft_minimum(x):
+def test_refined_minimum_of_quadratic():
+    def minimum(x):
         center = jnp.array([x, -0.04])
         seeds = jnp.array([[0.0, 0.0], [0.2, 0.0], [0.0, -0.2]])
 
         def length(angles):
-            return 1.0 + jnp.sum((angles - center) ** 2)
+            return 1.0 + 2 * x + jnp.sum((angles - center) ** 2)
 
-        return magnetics_utils._refined_soft_minimum(length, seeds)
+        return magnetics_utils._refined_minimum(length, seeds)
 
     with vmecpp.enable_x64(True):
-        actual, gradient = jax.jit(jax.value_and_grad(soft_minimum))(0.06)
-    # The first seed refines to the off-grid minimum of 1, with zero design
-    # derivative. Both other samples still contribute to the soft minimum.
-    weights = np.exp(-np.array([0.0, 0.0212, 0.0292]) / 0.01)
-    expected = 1 - 0.01 * np.log(weights.mean())
-    np.testing.assert_allclose(actual, expected, rtol=1e-12)
-    np.testing.assert_allclose(gradient, weights @ [0.0, -0.28, 0.12] / weights.sum())
+        value, derivative = jax.jit(jax.value_and_grad(minimum))(0.06)
+    # The moving off-grid minimum has value 1 + 2*x and envelope derivative 2.
+    np.testing.assert_allclose(value, 1.12, rtol=1e-12)
+    np.testing.assert_allclose(derivative, 2.0, rtol=1e-12)
+
+
+@vmecpp.enable_x64(False)
+def test_refined_gradient_length_at_float32():
+    equilibrium = vmec_utils.VmecppWOut.model_construct(**pinned_case("boundary_1")[2])
+    theta, _ = grid(equilibrium.mpol, equilibrium.ntor, equilibrium.nfp)
+    ntheta, nphi = theta.shape
+    points = surface_utils.make_theta_phi_grid(
+        2 * (ntheta - 1), 4 * (nphi - 1), 2 * np.pi / equilibrium.nfp
+    )
+    length = magnetics_utils.minimum_normalized_magnetic_gradient_scale_length(
+        equilibrium, points
+    )
+    np.testing.assert_allclose(length * equilibrium.nfp, 6.04815812, rtol=2e-5)
 
 
 def test_gradient_length_derivative():

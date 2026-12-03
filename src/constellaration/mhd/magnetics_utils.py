@@ -205,11 +205,11 @@ def minimum_normalized_magnetic_gradient_scale_length(
 ) -> jax.Array:
     """Estimate the edge gradient-length minimum with adaptive Newton refinement.
 
-    Refine the lowest grid sample to stationarity, or keep it if refinement
-    stalls. Replace that sample and aggregate the grid with log-mean-exp at
-    temperature 0.01. Gradients hold the refined angles fixed.
+    Use the lowest grid sample to seed a local search. Return the value at
+    the refined point, or NaN if refinement fails. At an isolated minimum,
+    the envelope derivative holds the refined angles fixed.
     """
-    return _edge_soft_minimum(
+    return _edge_minimum(
         _edge_gradient_inputs(equilibrium), jnp.asarray(theta_phi).reshape(-1, 2)
     )
 
@@ -238,21 +238,20 @@ def _edge_gradient_inputs(equilibrium: vmec_utils.VmecppWOut) -> _EdgeGradientIn
 
 
 @jax.jit
-def _edge_soft_minimum(data: _EdgeGradientInputs, grid: jax.Array) -> jax.Array:
-    return _refined_soft_minimum(_edge_gradient_length(data), grid)
+def _edge_minimum(data: _EdgeGradientInputs, grid: jax.Array) -> jax.Array:
+    return _refined_minimum(_edge_gradient_length(data), grid)
 
 
-def _refined_soft_minimum(
+def _refined_minimum(
     length: Callable[[jax.Array], jax.Array], grid: jax.Array
 ) -> jax.Array:
     values = jax.vmap(length)(grid)
-    seed = jnp.argmin(values)  # Only the Newton initialization is discrete.
-    angles = _refine_minimum(length, grid[seed])
+    angles = _refine_minimum(length, grid[jnp.argmin(values)])
     # The envelope derivative holds the angles fixed at a stationary point.
-    values = values.at[seed].set(length(jax.lax.stop_gradient(angles)))
-    temperature = 0.01
-    log_count = jnp.log(jnp.asarray(values.size, dtype=values.dtype))
-    return -temperature * (logsumexp(-values / temperature) - log_count)
+    value = length(jax.lax.stop_gradient(angles))
+    return jax.lax.select(
+        jnp.any(jnp.isnan(values)), jnp.full_like(value, jnp.nan), value
+    )
 
 
 def _refine_minimum(
@@ -270,38 +269,44 @@ def _refine_minimum(
         )
 
     def searching(state):
-        _, value, gradient, radius = state
-        return (
-            (radius > angle_tolerance)
-            & jnp.isfinite(value)
-            & ~converged(value, gradient)
-        )
+        _, value, _, radius, done = state
+        return (radius > angle_tolerance) & jnp.isfinite(value) & ~done
 
     def step(state):
-        angles, value, gradient, radius = state
+        angles, value, gradient, radius, _ = state
         curvature = hessian(angles)
         positive = (curvature[0, 0] > 0) & (jnp.linalg.det(curvature) > 0)
         direction = jax.lax.cond(
             positive, lambda: jnp.linalg.solve(curvature, gradient), lambda: gradient
         )
-        trial = angles - direction / jnp.maximum(1, jnp.linalg.norm(direction) / radius)
+        step_norm = jnp.linalg.norm(direction)
+        # In a narrow minimum the value can round off before the slope does.
+        small_step = positive & (step_norm <= angle_tolerance)
+        trial = angles - direction / jnp.maximum(1, step_norm / radius)
         trial_value, trial_gradient = value_and_grad(trial)
         improves = jnp.isfinite(trial_value) & (
             trial_value < value - eps * jnp.abs(value)
         )
         return jax.lax.cond(
             improves,
-            lambda: (trial, trial_value, trial_gradient, jnp.minimum(1, 2 * radius)),
-            lambda: (angles, value, gradient, radius / 2),
+            lambda: (
+                trial,
+                trial_value,
+                trial_gradient,
+                jnp.minimum(1, 2 * radius),
+                small_step | converged(trial_value, trial_gradient),
+            ),
+            lambda: (angles, value, gradient, radius / 2, small_step),
         )
 
     value, gradient = value_and_grad(seed)
-    angles, value, gradient, _ = jax.lax.while_loop(
-        searching, step, (seed, value, gradient, jnp.ones_like(value))
+    angles, value, _, _, done = jax.lax.while_loop(
+        searching,
+        step,
+        (seed, value, gradient, jnp.ones_like(value), converged(value, gradient)),
     )
-    # Fall back to the original sample if the search stalls before stationarity.
     return jax.lax.select(
-        jnp.isfinite(value) & converged(value, gradient), angles, seed
+        done & jnp.isfinite(value), angles, jnp.full_like(angles, jnp.nan)
     )
 
 
