@@ -214,7 +214,7 @@ def _metrics_from_equilibrium(
             equilibrium, settings.mercier_softmin_temperature
         ),
         magnetic_mirror_ratio_well=magnetics_utils.mirror_ratio_well(
-            axis_magnetic_mirror_ratio, edge_magnetic_mirror_ratio
+            float(axis_magnetic_mirror_ratio), float(edge_magnetic_mirror_ratio)
         ),
         volume_averaged_beta=float(equilibrium.betatotal),
         beta_peaking_factor=magnetics_utils.beta_peaking_factor(equilibrium),
