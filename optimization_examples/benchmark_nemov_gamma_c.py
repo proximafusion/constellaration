@@ -10,7 +10,12 @@ import numpy as np
 from desc.grid import LinearGrid
 from desc.objectives import GammaC
 from desc.vmec import VMECIO
-from desc.vmec_utils import ptolemy_identity_rev, zernike_to_fourier
+from desc.vmec_utils import (
+    fourier_to_zernike,
+    ptolemy_identity_fwd,
+    ptolemy_identity_rev,
+    zernike_to_fourier,
+)
 from vmecpp import enable_x64  # pyright: ignore[reportAttributeAccessIssue]
 
 from constellaration.mhd import vmec_utils
@@ -19,7 +24,20 @@ from constellaration.omnigeneity import gamma_c
 REFERENCES = Path(__file__).parents[1] / "tests" / "metrics_references"
 CASES = ("boundary_1", "boundary_2", "finite_beta")
 MATCHED_TOLERANCE = 0.004
-NATIVE_TOLERANCE = 0.020
+NATIVE_TOLERANCE = 0.008
+
+
+def _fit_full_grid_lambda(eq, wout):
+    # DESC 0.17.1 fits lmns on the full radial grid, but VMEC stores it on
+    # the half grid. These public wouts also contain lambda on the full grid.
+    full = wout.lmns_full.T
+    m, n, coefficients = ptolemy_identity_fwd(
+        wout.xm, wout.xn / wout.nfp, s=full, c=np.zeros_like(full)
+    )
+    fitted = fourier_to_zernike(m, n, coefficients, eq.L_basis)
+    if wout.signgs < 0:  # VMECIO.load flips the poloidal angle to make J positive.
+        fitted[eq.L_basis.modes[:, 1] >= 0] *= -1
+    eq.L_lmn = fitted
 
 
 def _resample(eq, wout):
@@ -62,7 +80,7 @@ def _measure(evaluate):
     return np.asarray(result), cold, np.median(warm)
 
 
-def benchmark(case):
+def benchmark(case, matched_radial_factor=1):
     path = REFERENCES / case / "wout.nc"
     wout = vmec_utils.vmecppwout_from_wout(vmec_utils.VmecppWOut.from_wout_file(path))
     settings = gamma_c.GammaCSettings()
@@ -70,7 +88,11 @@ def benchmark(case):
 
     # Fit the pinned wout without re-solving; a new equilibrium can change Γ_c.
     eq = VMECIO.load(path, L=16)
-    matched_wout = _resample(eq, wout)
+    raw_params = eq.params_dict
+    _fit_full_grid_lambda(eq, wout)
+    # Refine only the resampling mesh, leaving the corrected DESC fit fixed.
+    matched_ns = matched_radial_factor * (wout.ns - 1) + 1
+    matched_wout = _resample(eq, wout.model_copy(update={"ns": matched_ns}))
     _, matched_evaluate = gamma_c.make_gamma_c(matched_wout, s.tolist(), settings)
     angles = np.linspace(0, 2 * np.pi, settings.n_extrema_points, endpoint=False)
     grid = LinearGrid(
@@ -95,8 +117,9 @@ def benchmark(case):
     actual, gcold, gwarm = _measure(lambda: evaluate(wout))
     matched, mcold, mwarm = _measure(lambda: matched_evaluate(matched_wout))
     expected, dcold, dwarm = _measure(lambda: desc_evaluate(params))
-    print(f"\n{case}:        s  JAX native  JAX matched       DESC")
-    for row in zip(s, actual, matched, expected, strict=True):
+    raw = np.asarray(desc_evaluate(raw_params))
+    print(f"\n{case}:        s  JAX native  JAX matched  DESC corrected  DESC raw")
+    for row in zip(s, actual, matched, expected, raw, strict=True):
         print(" " * 12 + "  ".join(f"{v:9.6f}" for v in row))
     print(
         f"JAX native: {gcold:.3f}s cold, {gwarm:.3f}s warm; "
@@ -115,11 +138,14 @@ def benchmark(case):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=CASES, action="append")
+    parser.add_argument("--matched-radial-factor", type=int, default=1)
     args = parser.parse_args()
+    if args.matched_radial_factor < 1:
+        parser.error("--matched-radial-factor must be positive")
     print(f"DESC {desc.__version__}, JAX {jax.__version__}, {jax.default_backend()}")
     with enable_x64(True):
         for case in args.case or CASES:
-            benchmark(case)
+            benchmark(case, args.matched_radial_factor)
 
 
 if __name__ == "__main__":

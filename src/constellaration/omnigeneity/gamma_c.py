@@ -19,13 +19,13 @@ from constellaration.mhd import vmec_radial, vmec_utils
 class GammaCSettings(pydantic.BaseModel, frozen=True):
     """Low-resolution trace and quadrature for the confinement proxy."""
 
-    n_field_lines: int = pydantic.Field(default=8, ge=1)
+    n_field_lines: int = pydantic.Field(default=32, ge=1)
     n_toroidal_transits: int = pydantic.Field(default=1, ge=1)
-    n_toroidal_points: int = pydantic.Field(default=100, ge=16)
+    n_toroidal_points: int = pydantic.Field(default=128, ge=16)
     """Intervals per full toroidal transit, as recommended by DESC Bounce1D."""
-    n_pitch_angles: int = pydantic.Field(default=24, ge=2)
-    n_bounce_quadrature_points: int = pydantic.Field(default=24, ge=4)
-    n_extrema_points: int = pydantic.Field(default=64, ge=16)
+    n_pitch_angles: int = pydantic.Field(default=32, ge=2)
+    n_bounce_quadrature_points: int = pydantic.Field(default=32, ge=4)
+    n_extrema_points: int = pydantic.Field(default=96, ge=16)
     max_wells_per_transit: int = pydantic.Field(default=16, ge=1)
 
 
