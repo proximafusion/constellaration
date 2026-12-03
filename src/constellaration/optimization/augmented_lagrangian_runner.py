@@ -378,9 +378,7 @@ def _run(
 
     if use_lbfgsb:
         assert metrics is not None
-        metrics = forward_model.ConstellarationMetrics.model_validate(
-            {name: None if value is None else float(value) for name, value in metrics}
-        )
+        metrics = metrics.to_reporting_metrics()
     return unravel_and_unmask_fn(state.x * scale), metrics
 
 
