@@ -29,7 +29,7 @@ repos:
     rev: 23.3.0
     hooks:
       - id: black
-        language_version: python3.10
+        language_version: python3.12
 - repo: https://github.com/RobertCraigie/pyright-python
   rev: v1.1.401
   hooks:
