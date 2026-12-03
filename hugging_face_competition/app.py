@@ -1,6 +1,7 @@
 import json
 import threading
 from pathlib import Path
+from typing import cast
 
 import gradio as gr
 import pandas as pd
@@ -9,6 +10,8 @@ from datasets import load_dataset
 from evaluation import evaluate_problem, load_boundary
 from huggingface_hub import HfApi
 from leaderboard.display.formatting import make_results_link, make_user_link
+from leaderboard.display.leaderboard import ColumnFilter, Leaderboard, SelectColumns
+from leaderboard.display.theme import CSS, THEME, header_html
 from submit import submit_boundary
 from utils import read_result_from_hub, read_submission_from_hub, write_results
 from visualize import make_visual
@@ -62,9 +65,25 @@ def admin_evaluate(filename, hf_token):
     return f"Evaluation started for {filename}"
 
 
+LEADERBOARD_COLUMNS = [
+    "submission time",
+    "problem type",
+    "user",
+    "score",
+    "full results",
+]
+
+HEADER_LINKS = [
+    ("Dataset", DATASET_URL),
+    ("GitHub", "https://github.com/proximafusion/constellaration"),
+    ("Paper", "https://arxiv.org/abs/2506.19583"),
+]
+
+
 def get_leaderboard() -> pd.DataFrame:
     ds = load_dataset(results_repo, split="train", download_mode="force_redownload")
-    full_df = pd.DataFrame(ds)
+    # `to_pandas` keeps the columns of an empty dataset; `pd.DataFrame` doesn't.
+    full_df = cast(pd.DataFrame, ds.to_pandas())
     full_df["full results"] = (
         full_df["result_filename"]
         .apply(lambda x: make_results_link(results_repo, x))
@@ -74,8 +93,7 @@ def get_leaderboard() -> pd.DataFrame:
     full_df = full_df.rename(
         columns={"submission_time": "submission time", "problem_type": "problem type"},
     )
-    columns = ["submission time", "problem type", "user", "score", "full results"]
-    to_show = pd.DataFrame(full_df.loc[full_df["user"] != "test", columns])
+    to_show = pd.DataFrame(full_df.loc[full_df["user"] != "test", LEADERBOARD_COLUMNS])
     to_show["user"] = to_show["user"].apply(lambda x: make_user_link(x)).astype(str)
 
     return to_show
@@ -87,19 +105,33 @@ def show_output_box(message):
 
 def gradio_interface() -> gr.Blocks:
     with gr.Blocks() as demo:
-        gr.Markdown("## Welcome to the ConStellaration Boundary Leaderboard!")
+        gr.HTML(
+            header_html(
+                "ConStellaration",
+                "Leaderboard",
+                logo_url="https://huggingface.co/proxima-fusion",
+                links=HEADER_LINKS,
+            )
+        )
         with gr.Tabs(elem_classes="tab-buttons"):
             with gr.TabItem("🚀 Leaderboard", elem_id="boundary-benchmark-tab-table"):
                 gr.Markdown("# Boundary Design Leaderboard")
 
-                leaderboard_table = gr.Dataframe(
+                Leaderboard(
                     value=get_leaderboard(),
+                    frame_fn=get_leaderboard,
                     datatype=["date", "str", "html", "number", "html"],
-                    interactive=False,
+                    select_columns=SelectColumns(
+                        default_selection=LEADERBOARD_COLUMNS,
+                        cant_deselect=["user", "score"],
+                    ),
+                    search_columns=["submission time", "user", "score"],
+                    filter_columns=[ColumnFilter("problem type")],
+                    highlight_columns=["score"],
+                    highlight_group_by="problem type",
+                    label="Leaderboard",
+                    reload_on=[demo.load, gr.Timer(60).tick],
                 )
-                leaderboard_timer = gr.Timer(60)
-                leaderboard_timer.tick(get_leaderboard, outputs=leaderboard_table)
-                demo.load(get_leaderboard, outputs=leaderboard_table)
 
                 gr.Markdown(
                     "For the `geometrical` and `simple_to_build`, the scores are "
@@ -262,4 +294,4 @@ def gradio_interface() -> gr.Blocks:
 
 
 if __name__ == "__main__":
-    gradio_interface().launch()
+    gradio_interface().launch(theme=THEME, css=CSS)
