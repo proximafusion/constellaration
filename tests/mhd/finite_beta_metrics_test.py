@@ -182,29 +182,28 @@ def test_gradient_length_value(name):
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_refined_gradient_length(name):
+def test_gradient_length_soft_minimum(name):
     with vmecpp.enable_x64(True):
         equilibrium = vmec_utils.VmecppWOut.model_construct(**pinned_case(name)[2])
-        theta, phi = grid(equilibrium.mpol, equilibrium.ntor, equilibrium.nfp)
-        n_theta, n_phi = theta.shape
-        refined = []
-        for oversampling in (2, 8):
-            points = surface_utils.make_theta_phi_grid(
-                oversampling * (n_theta - 1) + 1,
-                oversampling * (n_phi - 1) + 1,
-                np.pi / equilibrium.nfp,
-                include_endpoints=True,
-            )
-            refined.append(
-                magnetics_utils.minimum_normalized_magnetic_gradient_scale_length(
-                    equilibrium, points
-                )
-            )
-        dense = magnetics_utils.normalized_magnetic_gradient_scale_length(
-            equilibrium, points
+        points = surface_utils.make_theta_phi_grid(
+            64, 64, phi_upper_bound=2 * np.pi / equilibrium.nfp
         )
-    assert refined[0] <= dense.min() + 1e-10
-    np.testing.assert_allclose(refined[0], refined[1], rtol=1e-9)
+        lengths = np.asarray(
+            magnetics_utils.normalized_magnetic_gradient_scale_length(
+                equilibrium, points
+            )
+        )
+        soft_minimum = magnetics_utils.minimum_normalized_magnetic_gradient_scale_length
+        actual = soft_minimum(equilibrium, points)
+        repeated = soft_minimum(equilibrium, np.concatenate((points, points)))
+    smallest = lengths.min()
+    temperature = 0.01
+    expected = smallest - temperature * np.log(
+        np.exp((smallest - lengths) / temperature).mean()
+    )
+    assert smallest < actual < smallest + temperature * np.log(lengths.size)
+    np.testing.assert_allclose(actual, expected, rtol=1e-12)
+    np.testing.assert_allclose(repeated, actual, rtol=1e-12)
 
 
 def test_gradient_length_derivative():
