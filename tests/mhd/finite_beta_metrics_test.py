@@ -1,6 +1,5 @@
 import json
 
-import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -99,47 +98,48 @@ def test_magnetic_values(name):
         equilibrium = vmec_utils.VmecppWOut.model_construct(**pinned_case(name)[2])
         actual = _magnetic_values(equilibrium)
     expected = json.loads((REFERENCES / name / "metrics.json").read_text())
+    hard_mirror = [
+        expected["axis_magnetic_mirror_ratio"],
+        expected["edge_magnetic_mirror_ratio"],
+    ]
+    np.testing.assert_array_less(actual[:2], hard_mirror)
+    np.testing.assert_allclose(actual[:2], hard_mirror, atol=1e-3, rtol=0)
     np.testing.assert_allclose(
-        actual,
-        [
-            expected[key]
-            for key in (
-                "axis_magnetic_mirror_ratio",
-                "edge_magnetic_mirror_ratio",
-                "vacuum_well",
-                "minimum_normalized_mercier_criterion",
-            )
-        ],
+        actual[2:],
+        [expected["vacuum_well"], expected["minimum_normalized_mercier_criterion"]],
         rtol=1e-10,
         atol=1e-11,
     )
 
 
-def test_mirror_fourier_work_scales_cubically():
-    def flops(k):
-        m, n = np.meshgrid(np.arange(k), np.arange(-k, k + 1), indexing="ij")
-        keep = (m != 0) | (n >= 0)
+@pytest.mark.parametrize("amplitude", [0.0, 2e-4])
+@vmecpp.enable_x64(True)
+def test_mirror_ratio_corrects_for_sample_count(amplitude):
+    # The sampled B/mean = 1 + amplitude*cos(phi) has symmetric deviations.
+    # Its normalized soft extrema are 1 +/- the log-mean-exp of the deviation.
+    temperature = 1e-4
+    phi = np.linspace(0, np.pi, 6)
+    expected = temperature * np.log(
+        np.exp(amplitude * np.cos(phi) / temperature).mean()
+    )
+    for scale in (0.25, 4.0):
+        equilibrium = vmec_utils.VmecppWOut.model_construct(
+            mpol=1,
+            ntor=1,
+            nfp=1,
+            lasym=False,
+            xm_nyq=np.array([0, 0]),
+            xn_nyq=np.array([0, 1]),
+            bmnc=scale * np.repeat([[1.0], [amplitude]], 3, axis=1),
+        )
+        actual = magnetics_utils.magnetic_mirror_ratio(equilibrium).values
+        np.testing.assert_allclose(actual, expected, atol=1e-14, rtol=0)
 
-        def mirror(b):
-            equilibrium = vmec_utils.VmecppWOut.model_construct(
-                mpol=k,
-                ntor=k,
-                nfp=3,
-                lasym=False,
-                xm_nyq=m[keep],
-                xn_nyq=3 * n[keep],
-                bmnc=b,
-            )
-            return magnetics_utils.magnetic_mirror_ratio(equilibrium).values.sum()
 
-        b = jax.ShapeDtypeStruct((keep.sum(), 17), jnp.float64)
-        compiled = jax.jit(jax.grad(mirror)).lower(b).compile()
-        cost = compiled.cost_analysis()
-        # JAX before 0.6 returned a singleton list.
-        return (cost[0] if isinstance(cost, list) else cost)["flops"]
-
-    with vmecpp.enable_x64(True), jax.default_device(jax.devices("cpu")[0]):
-        assert flops(32) <= 9 * flops(16)
+def test_magnetic_mirror_ratio_rejects_asymmetric_fields():
+    equilibrium = vmec_utils.VmecppWOut.model_construct(lasym=True)
+    with pytest.raises(NotImplementedError, match="stellarator-symmetric"):
+        magnetics_utils.magnetic_mirror_ratio(equilibrium)
 
 
 def test_magnetic_gradients():

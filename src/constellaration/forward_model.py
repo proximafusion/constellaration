@@ -1,6 +1,5 @@
 import numpy as np
 import pydantic
-from vmecpp import enable_x64  # pyright: ignore[reportAttributeAccessIssue]
 
 from constellaration.boozer import boozer as boozer_module
 from constellaration.geometry import surface_rz_fourier, surface_utils
@@ -126,8 +125,7 @@ def metrics_from_equilibrium(
     settings: ConstellarationSettings,
 ) -> ConstellarationMetrics:
     """Evaluate reporting metrics for an already solved equilibrium."""
-    with enable_x64(True):
-        return _metrics_from_equilibrium(equilibrium, settings)
+    return _metrics_from_equilibrium(equilibrium, settings)
 
 
 def _metrics_from_equilibrium(
