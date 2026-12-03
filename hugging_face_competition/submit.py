@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import BinaryIO, Literal
 
 import gradio as gr
-from about import API, submissions_repo
+from about import API, requests_repo
 
 
 def submit_boundary(
@@ -55,7 +55,7 @@ def submit_boundary(
         API.upload_file(
             path_or_fileobj=tmp_name,
             path_in_repo=filename,
-            repo_id=submissions_repo,
+            repo_id=requests_repo,
             repo_type="dataset",
             commit_message=f"Add submission for {problem_type} at {timestamp}",
         )
