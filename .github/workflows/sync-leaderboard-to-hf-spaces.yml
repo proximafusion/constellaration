@@ -1,0 +1,48 @@
+name: Sync leaderboard to Hugging Face Spaces
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "hugging_face_competition/**"
+      - .github/workflows/sync-leaderboard-to-hf-spaces.yml
+      - .github/scripts/wait_for_space.py
+  workflow_dispatch:
+
+concurrency:
+  group: sync-leaderboard-to-hf-spaces
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sync-leaderboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: huggingface/hub-sync@fdffea8e04104d0bd4e3181c5feb3025f0433ff5 # v0.3.0
+        name: "Update proxima-fusion/constellaration-bench-v2"
+        with:
+          github_repo_id: ${{ github.repository }}
+          huggingface_repo_id: proxima-fusion/constellaration-bench-v2
+          repo_type: space
+          space_sdk: docker
+          hf_token: ${{ secrets.HF_TOKEN }}
+          hf_version: "2.4.0"
+          subdirectory: hugging_face_competition
+
+      - name: "Wait for proxima-fusion/constellaration-bench-v2 to build and start"
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          pip install "huggingface_hub>=1.14,<2"
+          python .github/scripts/wait_for_space.py \
+            proxima-fusion/constellaration-bench-v2 60
