@@ -24,21 +24,25 @@ class QISettings(pydantic.BaseModel):
     """Number of output toroidal grid points on which the residuals are evaluated."""
 
 
-def _well_residual(field, levels, x, output_x):
+def _well_residual(
+    field: jax.Array, levels: jax.Array, x: jax.Array, output_x: jax.Array
+) -> jax.Array:
     """One sampled surface, with the field ordered (line, toroidal coordinate)."""
-    field = (field - field.min()) / (field.max() - field.min())
+    field_min = field.min()
+    field = (field - field_min) / (field.max() - field_min)
     bottom = field.min(axis=-1, keepdims=True)
     # Locate the well bottom continuously, within ~one grid cell for a
     # well-resolved minimum. Width is measured in normalized |B| units.
     minimum_weights = jax.nn.softmax(-(field - bottom) / 0.001, axis=-1)
     centers = minimum_weights @ x
 
-    def squash(line, low, center):
+    index = jnp.arange(x.size)
+
+    def squash(line: jax.Array, low: jax.Array, center: jax.Array) -> jax.Array:
         left_side = x <= center
         absent = jnp.full_like(line, -jnp.inf)
         left_max = jnp.argmax(jax.lax.select(left_side, line, absent))
         right_max = jnp.argmax(jax.lax.select(left_side, absent, line))
-        index = jnp.arange(x.size)
         left_peak, right_peak = line[left_max], line[right_max]
         left = jax.lax.associative_scan(
             jnp.minimum, jnp.where(index < left_max, left_peak, line)
@@ -125,12 +129,14 @@ def quasi_isodynamicity_residual(
     # in the original construction. The convention switches at zero harmonic.
     start = jnp.where(axis_toroidal_harmonic < 0, jnp.pi / nfp, 0)
 
-    def one_surface(coefficients, iota):
-        poloidal = alpha[:, None] * spectrum.xm_b
+    poloidal = alpha[:, None] * spectrum.xm_b
+    cos_poloidal, sin_poloidal = jnp.cos(poloidal), jnp.sin(poloidal)
+
+    def one_surface(coefficients: jax.Array, iota: jax.Array) -> jax.Array:
         toroidal = phi[:, None] * (iota * spectrum.xm_b - spectrum.xn_b)
         toroidal -= start * spectrum.xn_b
-        field = (jnp.cos(poloidal) * coefficients) @ jnp.cos(toroidal).T
-        field -= (jnp.sin(poloidal) * coefficients) @ jnp.sin(toroidal).T
+        field = (cos_poloidal * coefficients) @ jnp.cos(toroidal).T
+        field -= (sin_poloidal * coefficients) @ jnp.sin(toroidal).T
         return _well_residual(field, levels, x, output_x)
 
     return jax.vmap(one_surface)(spectrum.bmnc_b.T, spectrum.iota).sum()
