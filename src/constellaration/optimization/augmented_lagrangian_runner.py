@@ -26,6 +26,9 @@ from constellaration.utils import pytree
 
 NAN_TO_HIGH_VALUE = 10.0
 
+_ObjectiveConstraints = tuple[jax.Array, jax.Array]
+_Evaluation = tuple[_ObjectiveConstraints, forward_model.ConstellarationMetrics | None]
+
 
 def _unravel_design(
     x: jnp.ndarray,
@@ -179,21 +182,23 @@ def run(
         is_feasible method on the returned metrics.
     """
 
+    alm_settings = settings.optimizer_settings
     if not isinstance(
-        settings.optimizer_settings,
-        optimization_settings.AugmentedLagrangianMethodSettings,
+        alm_settings, optimization_settings.AugmentedLagrangianMethodSettings
     ):
         raise ValueError("Expected augmented Lagrangian settings")
-    if isinstance(
-        settings.optimizer_settings.oracle_settings,
-        optimization_settings.LBFGSBSettings,
-    ):
+    if isinstance(alm_settings.oracle_settings, optimization_settings.LBFGSBSettings):
         with enable_x64(True):
-            return _run(design, settings, problem, settings.optimizer_settings)
-    return _run(design, settings, problem, settings.optimizer_settings)
+            return _run(design, settings, problem, alm_settings)
+    return _run(design, settings, problem, alm_settings)
 
 
-def _run(design, settings, problem, alm_settings):
+def _run(
+    design: problems.Design,
+    settings: optimization_settings.OptimizationSettings,
+    problem: problems.SingleObjectiveProblem | problems.MHDStableQIStellarator,
+    alm_settings: optimization_settings.AugmentedLagrangianMethodSettings,
+) -> tuple[problems.Design, forward_model.ConstellarationMetrics | None]:
     oracle_settings = alm_settings.oracle_settings
     use_lbfgsb = isinstance(oracle_settings, optimization_settings.LBFGSBSettings)
     finite_beta = isinstance(
@@ -270,10 +275,7 @@ def _run(design, settings, problem, alm_settings):
     x0 = jnp.array(initial_guess) / scale
 
     subproblem = None
-    evaluate: Callable[
-        [jax.Array],
-        tuple[tuple[jax.Array, jax.Array], forward_model.ConstellarationMetrics | None],
-    ]
+    evaluate: Callable[[jax.Array], _Evaluation]
     if use_lbfgsb:
         forward_settings = settings.forward_model_settings
         if not isinstance(
