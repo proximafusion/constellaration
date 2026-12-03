@@ -122,10 +122,9 @@ def test_reference_metrics(name):
         assert actual_values.pop(key) == pytest.approx(
             expected_values.pop(key), abs=1e-3
         )
-    # Soft aggregation raises the sampled minimum; the pointwise calculation
-    # is still compared directly to the legacy baseline in finite_beta_metrics_test.
+    # Newton refinement can lower the legacy sampled minimum.
     key = "minimum_normalized_magnetic_gradient_scale_length"
-    assert actual_values.pop(key) == pytest.approx(expected_values.pop(key), rel=0.035)
+    assert 0 < actual_values.pop(key) <= expected_values.pop(key) * (1 + 3e-5)
     assert actual_values == pytest.approx(expected_values, rel=3e-5, abs=1e-8)
 
 
