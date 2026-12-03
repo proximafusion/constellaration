@@ -1,3 +1,4 @@
+import jax.numpy as jnp
 import numpy as np
 import pydantic
 
@@ -8,7 +9,7 @@ from constellaration.mhd import ideal_mhd_parameters as ideal_mhd_parameters_mod
 from constellaration.mhd import magnetics_utils, turbulent_transport
 from constellaration.mhd import vmec_settings as vmec_settings_module
 from constellaration.mhd import vmec_utils
-from constellaration.omnigeneity import qi
+from constellaration.omnigeneity import gamma_c, qi
 
 
 class ConstellarationMetrics(pydantic.BaseModel):
@@ -39,6 +40,7 @@ class ConstellarationMetrics(pydantic.BaseModel):
     beta_peaking_factor: float | None = None
 
     qi: float | None = None
+    mean_nemov_gamma_c: float | None = None
 
     flux_compression_in_regions_of_bad_curvature: float | None = None
 
@@ -58,6 +60,9 @@ class ConstellarationSettings(pydantic.BaseModel):
         )
     )
     qi_settings: qi.QISettings | None = qi.QISettings()
+    gamma_c_settings: gamma_c.GammaCSettings | None = None
+    gamma_c_surfaces: tuple[float, ...] = (0.5,)
+    """Normalized toroidal-flux surfaces over which to average Nemov Γ_c."""
     turbulent_settings: (
         turbulent_transport.IdealMHDTurbulentTransportMetricsSettings | None
     ) = turbulent_transport.IdealMHDTurbulentTransportMetricsSettings(
@@ -201,6 +206,7 @@ def _metrics_from_equilibrium(
     else:
         flux_compression_in_regions_of_bad_curvature = None
 
+    gamma = _prepare_gamma_c(equilibrium, settings)
     values = dict(
         minimum_normalized_mercier_criterion=magnetics_utils.minimum_normalized_mercier_criterion(
             equilibrium, settings.mercier_softmin_temperature
@@ -224,6 +230,7 @@ def _metrics_from_equilibrium(
         edge_magnetic_mirror_ratio=edge_magnetic_mirror_ratio,
         minimum_normalized_magnetic_gradient_scale_length=minimum_normalized_magnetic_gradient_scale_length,
         qi=qi_residuals,
+        mean_nemov_gamma_c=None if gamma is None else jnp.mean(gamma(equilibrium)),
         flux_compression_in_regions_of_bad_curvature=flux_compression_in_regions_of_bad_curvature,
     )
 
@@ -241,6 +248,14 @@ def _prepare_boozer_transform(equilibrium, settings):
         surfaces=settings.normalized_toroidal_flux,
         magnetic_only=True,
     )
+
+
+def _prepare_gamma_c(equilibrium, settings):
+    if settings.gamma_c_settings is None:
+        return None
+    return gamma_c.make_gamma_c(
+        equilibrium, settings.gamma_c_surfaces, settings.gamma_c_settings
+    )[1]
 
 
 def _boozer_fields(equilibrium):
