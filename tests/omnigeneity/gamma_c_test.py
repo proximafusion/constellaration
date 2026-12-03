@@ -18,6 +18,12 @@ def test_pinned_nemov_gamma_c():
     with enable_x64(True):
         s, metric = gamma_c.make_gamma_c(wout, [0.25, 0.5, 0.75])
         profile = metric(wout)
+        # Fold the PEST map at theta = phi = 0, where Newton would otherwise
+        # accept the exact root without noticing its negative Jacobian.
+        mode = np.flatnonzero((wout.xm == 1) & (wout.xn == 0))[0]
+        folded_lambda = np.zeros_like(wout.lmns)
+        folded_lambda[mode, :] = -2.0
+        folded = metric(wout.model_copy(update={"lmns": folded_lambda}))
         # Γ_c is dimensionless and must be invariant under global B scaling.
         scaled = metric(wout.model_copy(update={"phi": 2 * wout.phi}))
         rmnc = jnp.asarray(wout.rmnc)
@@ -32,6 +38,7 @@ def test_pinned_nemov_gamma_c():
         h = 1e-5
         difference = (evaluate(h) - evaluate(-h)) / (2 * h)
 
+    assert np.all(np.isnan(folded))
     np.testing.assert_array_equal(s, [0.25, 0.5, 0.75])
     # DESC versions can disagree on whether near-endpoint spline roots
     # form a complete well; allow the observed finite-trace variation.

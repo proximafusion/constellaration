@@ -104,8 +104,12 @@ def benchmark(case):
         f"DESC: {dcold:.3f}s cold, {dwarm:.3f}s warm",
         flush=True,
     )
-    np.testing.assert_allclose(matched, expected, atol=MATCHED_TOLERANCE, rtol=0)
-    np.testing.assert_allclose(actual, expected, atol=NATIVE_TOLERANCE, rtol=0)
+    np.testing.assert_allclose(
+        matched, expected, atol=MATCHED_TOLERANCE, rtol=0, equal_nan=False
+    )
+    np.testing.assert_allclose(
+        actual, expected, atol=NATIVE_TOLERANCE, rtol=0, equal_nan=False
+    )
 
 
 def main():

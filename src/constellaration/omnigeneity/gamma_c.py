@@ -12,8 +12,7 @@ import jax.numpy as jnp
 import numpy as np
 import pydantic
 
-from constellaration.mhd import vmec_utils
-from constellaration.mhd.turbulent_transport import _radial_value
+from constellaration.mhd import vmec_radial, vmec_utils
 
 
 class GammaCSettings(pydantic.BaseModel, frozen=True):
@@ -38,6 +37,8 @@ def make_gamma_c(
 
     Returns ``(s, evaluate)`` where ``s`` is normalized toroidal flux. Use
     interior surfaces and pass wouts with the same mode layout and radial grid.
+    Evaluate with JAX x64 enabled. Invalid PEST traces or well overflow yield
+    NaN on the affected surface.
     VMEC's geometry, stream function and iota are interpolated on their native
     radial grids. The field is reconstructed as ∇ψ × ∇α, with ψ = Φ/(2π).
     """
@@ -69,21 +70,21 @@ def make_gamma_c(
     def kernel(rmnc, zmns, lmns, iotas, edge_flux):
         psi_s = edge_flux / (2 * jnp.pi)
 
-        def position(q):
+        def position(q: jax.Array) -> jax.Array:
             s, theta, phi = q
             phase = m * theta - n * phi
-            r = _radial_value(rmnc, s, half=False) @ jnp.cos(phase)
-            z = _radial_value(zmns, s, half=False) @ jnp.sin(phase)
+            r = vmec_radial.interpolate(rmnc, s, half=False) @ jnp.cos(phase)
+            z = vmec_radial.interpolate(zmns, s, half=False) @ jnp.sin(phase)
             return jnp.array([r * jnp.cos(phi), r * jnp.sin(phi), z])
 
         def pest(q):
             s, theta, phi = q
-            return theta + _radial_value(lmns, s, half=True) @ jnp.sin(
+            return theta + vmec_radial.interpolate(lmns, s, half=True) @ jnp.sin(
                 m * theta - n * phi
             )
 
         def iota(s):
-            return _radial_value(iotas, s, half=True)
+            return vmec_radial.interpolate(iotas, s, half=True)
 
         def magnetic(q):
             # α = θ_PEST - ι φ. Its radial derivative drops out of ∇ψ × ∇α.
@@ -103,6 +104,7 @@ def make_gamma_c(
                 e_theta / v_theta,
                 jnp.array([1, -v_s / v_theta, 0]),
                 jnp.array([0, t_phi, 1]),
+                v_theta,
             )
 
         def sample(s, alpha, phi):
@@ -115,7 +117,9 @@ def make_gamma_c(
             theta = jax.lax.fori_loop(0, 8, step, target)
             q = jnp.array([s, theta, phi])
             derivative, aux = jax.jacfwd(magnetic, has_aux=True)(q)
-            values, grad_s, grad_phi, e_alpha, fixed_pest, along_line = aux
+            values, grad_s, grad_phi, e_alpha, fixed_pest, along_line, v_theta = aux
+            # A failed inversion must not produce an apparently feasible Γ_c.
+            valid = (jnp.abs(pest(q) - target) < 1e-10) & (v_theta > 0)
             strength, b_phi = values[:2]
             tangent = values[2:]
             speed = jnp.linalg.norm(tangent)
@@ -144,36 +148,17 @@ def make_gamma_c(
                 d_b_s,
                 correction,
                 geometry,
+                valid,
             )
 
         def trace(surface):
-            (
-                strength,
-                b_phi,
-                db_z,
-                db_phi_z,
-                drift,
-                db_s,
-                correction,
-                geometry,
-            ) = jax.vmap(jax.vmap(sample, (None, None, 0)), (None, 0, None))(
-                surface, alpha, phi
-            )
+            *samples, valid = jax.vmap(
+                jax.vmap(sample, (None, None, 0)), (None, 0, None)
+            )(surface, alpha, phi)
             extrema = jax.vmap(lambda t, p: magnetic(jnp.array([surface, t, p]))[0][0])(
                 extrema_theta.ravel(), extrema_phi.ravel()
             )
-            return (
-                strength,
-                b_phi,
-                db_z,
-                db_phi_z,
-                drift,
-                db_s,
-                correction,
-                geometry,
-                extrema.min(),
-                extrema.max(),
-            )
+            return (*samples, jnp.all(valid), extrema.min(), extrema.max())
 
         (
             strength,
@@ -184,6 +169,7 @@ def make_gamma_c(
             db_s,
             correction,
             geometry,
+            valid,
             lo,
             hi,
         ) = jax.lax.map(trace, jnp.asarray(s))
@@ -218,9 +204,9 @@ def make_gamma_c(
             2**1.5 * jnp.pi * length
         )
         overflow = jnp.any(points[1][..., -1] > points[0][..., -1], axis=(1, 2))
-        return jnp.asarray(jnp.where(overflow, jnp.nan, result))
+        return jnp.where(valid & ~overflow & jnp.isfinite(result), result, jnp.nan)
 
-    def evaluate(wout: vmec_utils.VmecppWOut):
+    def evaluate(wout: vmec_utils.VmecppWOut) -> jax.Array:
         return kernel(wout.rmnc, wout.zmns, wout.lmns, wout.iotas, wout.phi[-1])
 
     return s, evaluate
