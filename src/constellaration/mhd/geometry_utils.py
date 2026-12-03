@@ -32,9 +32,8 @@ def max_elongation(
         raise NotImplementedError("Non-stellarator symmetric equilibria not supported.")
     xm, xn = equilibrium.xm, equilibrium.xn
     nfp = equilibrium.nfp
-    theta = (
-        2 * jnp.pi * jnp.arange(max(64, n_poloidal_points)) / max(64, n_poloidal_points)
-    )
+    n_theta = max(64, n_poloidal_points)
+    theta = 2 * jnp.pi * jnp.arange(n_theta) / n_theta
     phi_grid = jnp.linspace(0, 2 * jnp.pi / nfp, n_toroidal_points)
     r_edge, z_edge = equilibrium.rmnc[:, -1], equilibrium.zmns[:, -1]
     r_axis, z_axis = equilibrium.raxis_cc, equilibrium.zaxis_cs
@@ -73,7 +72,8 @@ def max_elongation(
             zt = (z_edge * xm) @ jnp.cos(phase)
             dt = jnp.array([rt * jnp.cos(p), rt * jnp.sin(p), zt])
             tangent = dt - dp * (dt @ direction) / (dp @ direction)
-            return position - origin, tangent, (position - origin) @ direction
+            displacement = position - origin
+            return displacement, tangent, displacement @ direction
 
         pos, tangent, residual = jax.vmap(sample)(theta)
         perimeter = 2 * jnp.pi * jnp.mean(jnp.linalg.norm(tangent, axis=1))
