@@ -6,6 +6,7 @@ import pytest
 import vmecpp
 
 from constellaration import forward_model, initial_guess
+from constellaration.geometry import surface_utils
 from constellaration.mhd import ideal_mhd_parameters, magnetics_utils, vmec_utils
 from tests.equilibrium_reference_test import NAMES, REFERENCES
 from tests.utils.vmec_utils_test import (
@@ -180,6 +181,32 @@ def test_gradient_length_value(name):
     )
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_refined_gradient_length(name):
+    with vmecpp.enable_x64(True):
+        equilibrium = vmec_utils.VmecppWOut.model_construct(**pinned_case(name)[2])
+        theta, phi = grid(equilibrium.mpol, equilibrium.ntor, equilibrium.nfp)
+        n_theta, n_phi = theta.shape
+        refined = []
+        for oversampling in (2, 8):
+            points = surface_utils.make_theta_phi_grid(
+                oversampling * (n_theta - 1) + 1,
+                oversampling * (n_phi - 1) + 1,
+                np.pi / equilibrium.nfp,
+                include_endpoints=True,
+            )
+            refined.append(
+                magnetics_utils.minimum_normalized_magnetic_gradient_scale_length(
+                    equilibrium, points
+                )
+            )
+        dense = magnetics_utils.normalized_magnetic_gradient_scale_length(
+            equilibrium, points
+        )
+    assert refined[0] <= dense.min() + 1e-10
+    np.testing.assert_allclose(refined[0], refined[1], rtol=1e-9)
+
+
 def test_gradient_length_derivative():
     with resolved_case() as (template, family, modes):
         theta, phi = grid(template.mpol, template.ntor, template.nfp)
@@ -187,12 +214,12 @@ def test_gradient_length_derivative():
         def metric(t):
             _, out = family(t)
             return (
-                magnetics_utils.normalized_magnetic_gradient_scale_length(
+                magnetics_utils.minimum_normalized_magnetic_gradient_scale_length(
                     vmec_utils.VmecppWOut.model_construct(
                         _fields_set=None, **out, **modes
                     ),
                     jnp.stack((theta, phi), axis=-1),
-                ).min()
+                )
                 * template.nfp
             )
 
