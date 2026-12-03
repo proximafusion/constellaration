@@ -11,7 +11,7 @@ from desc.grid import LinearGrid
 from desc.objectives import GammaC
 from desc.vmec import VMECIO
 from desc.vmec_utils import ptolemy_identity_rev, zernike_to_fourier
-from vmecpp import enable_x64
+from vmecpp import enable_x64  # pyright: ignore[reportAttributeAccessIssue]
 
 from constellaration.mhd import vmec_utils
 from constellaration.omnigeneity import gamma_c

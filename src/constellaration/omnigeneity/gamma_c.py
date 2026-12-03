@@ -6,6 +6,7 @@ complete wells; a well entering or leaving a finite trace can cause a jump.
 """
 
 from collections.abc import Callable, Sequence
+from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -187,21 +188,26 @@ def make_gamma_c(
         )
         pitch_inv, weight = bounce.get_pitch_inv_quad(lo, hi, settings.n_pitch_angles)
         # Request one extra well to detect rather than silently truncate.
-        left, right = bounce.points(pitch_inv, max_wells + 1)
-        points = jnp.asarray(left), jnp.asarray(right)
-        time, radial, poloidal = bounce.integrate(
-            [_bounce_time, _radial_drift, _poloidal_drift],
-            pitch_inv,
-            {"radial": drift, "db_s": db_s, "K": correction},
-            points=points,
+        points = cast(
+            tuple[jax.Array, jax.Array], bounce.points(pitch_inv, max_wells + 1)
         )
-        poloidal *= bounce.interp_to_argmin(geometry, points)
+        time, radial, poloidal = cast(
+            tuple[jax.Array, jax.Array, jax.Array],
+            bounce.integrate(
+                [_bounce_time, _radial_drift, _poloidal_drift],
+                pitch_inv,
+                {"radial": drift, "db_s": db_s, "K": correction},
+                points=points,
+            ),
+        )
+        poloidal *= cast(jax.Array, bounce.interp_to_argmin(geometry, points))
         poloidal = jnp.where((radial == 0) & (poloidal == 0), 1.0, poloidal)
         angle = jnp.arctan2(jnp.abs(radial), jnp.abs(poloidal))
         average = jnp.sum(time * angle**2, axis=-1).mean(axis=-2)
-        length = jnp.trapezoid(jnp.abs(1 / b_phi), x=phi, axis=-1).mean(axis=-1)
+        # dℓ / |B| = dφ / |B^φ| on a field line.
+        volume_weight = jnp.trapezoid(jnp.abs(1 / b_phi), x=phi, axis=-1).mean(axis=-1)
         result = jnp.sum(average * weight / pitch_inv**2, axis=-1) / (
-            2**1.5 * jnp.pi * length
+            2**1.5 * jnp.pi * volume_weight
         )
         overflow = jnp.any(points[1][..., -1] > points[0][..., -1], axis=(1, 2))
         return jnp.where(valid & ~overflow & jnp.isfinite(result), result, jnp.nan)
