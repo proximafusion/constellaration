@@ -37,7 +37,8 @@ def make_gamma_c(
     """Prepare a float64 JIT/grad-ready VMEC wout → Nemov Γ_c profile.
 
     Returns ``(s, evaluate)`` where ``s`` is normalized toroidal flux. Use
-    interior surfaces and pass wouts with the same mode layout and radial grid.
+    surfaces in 0 < s <= 1 and pass wouts with the same mode layout and radial grid.
+    At the edge, half-grid quantities use one-sided cubic extrapolation.
     Evaluate with JAX x64 enabled. Invalid PEST traces or well overflow yield
     NaN on the affected surface.
     VMEC's geometry, stream function and iota are interpolated on their native
@@ -52,8 +53,8 @@ def make_gamma_c(
     if equilibrium.ns < 5:
         raise ValueError("Nemov Gamma_c needs at least five VMEC radial points")
     s = np.asarray(surfaces, dtype=float)
-    if s.ndim != 1 or not s.size or not np.all((0 < s) & (s < 1)):
-        raise ValueError("Nemov Gamma_c needs nonempty surface labels in (0, 1)")
+    if s.ndim != 1 or not s.size or not np.all((0 < s) & (s <= 1)):
+        raise ValueError("Nemov Gamma_c needs nonempty surface labels in (0, 1]")
     alpha = jnp.linspace(0, 2 * jnp.pi, settings.n_field_lines, endpoint=False)
     n_intervals = settings.n_toroidal_transits * settings.n_toroidal_points
     phi = jnp.linspace(0, 2 * jnp.pi * settings.n_toroidal_transits, n_intervals + 1)

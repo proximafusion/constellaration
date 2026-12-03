@@ -16,7 +16,9 @@ def test_pinned_nemov_gamma_c():
     path = Path(__file__).parents[1] / "metrics_references" / "boundary_2" / "wout.nc"
     wout = vmec_utils.vmecppwout_from_wout(vmec_utils.VmecppWOut.from_wout_file(path))
     with enable_x64(True):
-        s, metric = gamma_c.make_gamma_c(wout, [0.25, 0.5, 0.75])
+        with pytest.raises(ValueError, match="surface labels"):
+            gamma_c.make_gamma_c(wout, [1.01])
+        s, metric = gamma_c.make_gamma_c(wout, [0.25, 0.5, 0.75, 1.0])
         profile = metric(wout)
         # Fold the PEST map at theta = phi = 0, where Newton would otherwise
         # accept the exact root without noticing its negative Jacobian.
@@ -39,10 +41,14 @@ def test_pinned_nemov_gamma_c():
         difference = (evaluate(h) - evaluate(-h)) / (2 * h)
 
     assert np.all(np.isnan(folded))
-    np.testing.assert_array_equal(s, [0.25, 0.5, 0.75])
+    np.testing.assert_array_equal(s, [0.25, 0.5, 0.75, 1.0])
+    assert np.isfinite(profile[-1])
+    assert profile[-1] > 0
     # DESC versions can disagree on whether near-endpoint spline roots
     # form a complete well; allow the observed finite-trace variation.
-    np.testing.assert_allclose(profile, [0.03295613, 0.02369822, 0.02747417], atol=2e-3)
+    np.testing.assert_allclose(
+        profile[:-1], [0.03295613, 0.02369822, 0.02747417], atol=2e-3
+    )
     np.testing.assert_allclose(scaled, profile, rtol=1e-10)
     assert abs(derivative) > 1e-3
     assert derivative == pytest.approx(float(difference), rel=5e-4)
