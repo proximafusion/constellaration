@@ -203,16 +203,14 @@ def minimum_normalized_magnetic_gradient_scale_length(
     equilibrium: vmec_utils.VmecppWOut,
     theta_phi: jt.Float[NpOrJaxArray, "n_poloidal_points n_toroidal_points 2"],
 ) -> jax.Array:
-    """Log-mean-exp soft minimum of the sampled edge gradient lengths.
+    """Soft minimum of edge gradient lengths, with the best sample refined.
 
-    The temperature is 0.01 in normalized length units. With N samples,
-    the result is between the sampled minimum and that minimum plus
-    0.01 log(N); it does not bound the continuous minimum from below.
+    Refine the best grid seed before log-mean-exp aggregation at temperature
+    0.01 in normalized length units. This is not a continuous lower bound.
     """
-    lengths = normalized_magnetic_gradient_scale_length(equilibrium, theta_phi)
-    temperature = 0.01
-    log_count = jnp.log(jnp.asarray(lengths.size, dtype=lengths.dtype))
-    return -temperature * (logsumexp(-lengths / temperature) - log_count)
+    return _edge_soft_minimum(
+        _edge_gradient_inputs(equilibrium), jnp.asarray(theta_phi).reshape(-1, 2)
+    )
 
 
 class _EdgeGradientInputs(NamedTuple):
@@ -235,6 +233,74 @@ def _edge_gradient_inputs(equilibrium: vmec_utils.VmecppWOut) -> _EdgeGradientIn
             jnp.asarray(getattr(equilibrium, name))
             for name in _EdgeGradientInputs._fields
         )
+    )
+
+
+@jax.jit
+def _edge_soft_minimum(data: _EdgeGradientInputs, grid: jax.Array) -> jax.Array:
+    return _refined_soft_minimum(_edge_gradient_length(data), grid)
+
+
+def _refined_soft_minimum(
+    length: Callable[[jax.Array], jax.Array], grid: jax.Array
+) -> jax.Array:
+    values = jax.vmap(length)(grid)
+    seed = jnp.argmin(values)  # Only the Newton initialization is discrete.
+    angles = _refine_minimum(length, grid[seed])
+    # The envelope derivative holds the angles fixed at a stationary point.
+    values = values.at[seed].set(length(jax.lax.stop_gradient(angles)))
+    temperature = 0.01
+    log_count = jnp.log(jnp.asarray(values.size, dtype=values.dtype))
+    return -temperature * (logsumexp(-values / temperature) - log_count)
+
+
+def _refine_minimum(
+    length: Callable[[jax.Array], jax.Array], seed: jax.Array
+) -> jax.Array:
+    value_and_grad = jax.value_and_grad(length)
+    hessian = jax.hessian(length)
+    eps = jnp.finfo(seed.dtype).eps
+    angle_tolerance = float(np.sqrt(eps))
+    gradient_tolerance = max(1e-6, angle_tolerance)
+
+    def converged(value, gradient):
+        return jnp.linalg.norm(gradient, ord=jnp.inf) <= gradient_tolerance * jnp.abs(
+            value
+        )
+
+    def searching(state):
+        _, value, gradient, radius = state
+        return (
+            (radius > angle_tolerance)
+            & jnp.isfinite(value)
+            & ~converged(value, gradient)
+        )
+
+    def step(state):
+        angles, value, gradient, radius = state
+        curvature = hessian(angles)
+        positive = (curvature[0, 0] > 0) & (jnp.linalg.det(curvature) > 0)
+        direction = jax.lax.cond(
+            positive, lambda: jnp.linalg.solve(curvature, gradient), lambda: gradient
+        )
+        trial = angles - direction / jnp.maximum(1, jnp.linalg.norm(direction) / radius)
+        trial_value, trial_gradient = value_and_grad(trial)
+        improves = jnp.isfinite(trial_value) & (
+            trial_value < value - eps * jnp.abs(value)
+        )
+        return jax.lax.cond(
+            improves,
+            lambda: (trial, trial_value, trial_gradient, jnp.minimum(1, 2 * radius)),
+            lambda: (angles, value, gradient, radius / 2),
+        )
+
+    value, gradient = value_and_grad(seed)
+    angles, value, gradient, _ = jax.lax.while_loop(
+        searching, step, (seed, value, gradient, jnp.ones_like(value))
+    )
+    # Fall back to the original sample if the search stalls before stationarity.
+    return jax.lax.select(
+        jnp.isfinite(value) & converged(value, gradient), angles, seed
     )
 
 
