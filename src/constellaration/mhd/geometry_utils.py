@@ -23,7 +23,7 @@ def max_elongation(
     n_poloidal_points: int,
     n_toroidal_points: int,
 ) -> jax.Array:
-    """Maximum perimeter/area ellipse elongation on axis-normal sections.
+    """Maximum perimeter/area ellipse elongation over sampled axis-normal sections.
 
     Unlike the legacy polygon, periodic quadrature integrates the perimeter
     and area from the tangent of each section, avoiding a zero-length edge.
@@ -59,36 +59,30 @@ def max_elongation(
             r_axis @ c, z_axis @ s, -(r_axis * n_axis) @ s, (z_axis * n_axis) @ c, phi
         )
         direction = axis_tangent / jnp.linalg.norm(axis_tangent)
+        tolerance = jnp.maximum(
+            1e-12, 32 * jnp.finfo(origin.dtype).eps * jnp.linalg.norm(origin)
+        )
 
         def sample(t):
-            def refine(_, p):
+            def intersection(p):
                 position, dp = edge(t, p)
-                return p - ((position - origin) @ direction) / (dp @ direction)
+                return (position - origin) @ direction, dp @ direction
 
-            p = jax.lax.fori_loop(0, 10, refine, phi)
+            p = _newton_root(intersection, phi, tolerance)
             position, dp = edge(t, p)
             phase = xm * t + xn * p
             rt = -(r_edge * xm) @ jnp.sin(phase)
             zt = (z_edge * xm) @ jnp.cos(phase)
             dt = jnp.array([rt * jnp.cos(p), rt * jnp.sin(p), zt])
             tangent = dt - dp * (dt @ direction) / (dp @ direction)
-            displacement = position - origin
-            return displacement, tangent, displacement @ direction
+            return position - origin, tangent
 
-        pos, tangent, residual = jax.vmap(sample)(theta)
+        pos, tangent = jax.vmap(sample)(theta)
         perimeter = 2 * jnp.pi * jnp.mean(jnp.linalg.norm(tangent, axis=1))
         area = jnp.pi * jnp.abs(jnp.mean(jnp.cross(pos, tangent) @ direction))
         ratio = perimeter / jnp.sqrt(4 * jnp.pi * area)
         elongation = jnp.exp(jnp.interp(ratio, _PERIMETER_RATIO, _LOG_ELONGATION))
-        # Reject missed intersections, allowing for roundoff in the active dtype.
-        tolerance = jnp.maximum(
-            1e-9, 32 * jnp.finfo(pos.dtype).eps * jnp.linalg.norm(origin)
-        )
-        return jnp.where(
-            (jnp.max(jnp.abs(residual)) < tolerance) & (ratio <= _PERIMETER_RATIO[-1]),
-            elongation,
-            jnp.nan,
-        )
+        return jnp.where(ratio <= _PERIMETER_RATIO[-1], elongation, jnp.nan)
 
     return jnp.max(jax.vmap(section)(phi_grid))
 
@@ -124,33 +118,33 @@ def equilibrium_average_triangularity(equilibrium: vmec_utils.VmecppWOut) -> jax
     )
 
 
-def _stationary_angle(
-    slope: Callable[[jax.Array], jax.Array],
-    curvature: Callable[[jax.Array], jax.Array],
+def _newton_root(
+    evaluate: Callable[[jax.Array], tuple[jax.Array, jax.Array]],
     start: jax.Array,
     tolerance: jax.Array,
 ) -> jax.Array:
-    def refine(slope: Callable[[jax.Array], jax.Array], t: jax.Array) -> jax.Array:
+    """Solve a scalar equation given its residual and derivative."""
+
+    def refine(_, t: jax.Array) -> jax.Array:
         def needs_step(state):
-            iteration, _, residual = state
+            iteration, _, (residual, _) = state
             return (iteration < 32) & (jnp.abs(residual) > tolerance)
 
         def step(state):
-            iteration, angle, residual = state
-            angle = angle - residual / curvature(angle)
-            return iteration + 1, angle, slope(angle)
+            iteration, angle, (residual, derivative) = state
+            angle = angle - residual / derivative
+            return iteration + 1, angle, evaluate(angle)
 
-        return jax.lax.while_loop(needs_step, step, (0, t, slope(t)))[1]
+        return jax.lax.while_loop(needs_step, step, (0, t, evaluate(t)))[1]
 
     def solve_tangent(
         linearized_slope: Callable[[jax.Array], jax.Array], rhs: jax.Array
     ) -> jax.Array:
         return rhs / linearized_slope(jnp.ones_like(rhs))
 
-    # Keep angle sensitivity (needed for R at the Z peak), not the Newton tape.
-    angle = jax.lax.custom_root(slope, start, refine, solve_tangent)
+    angle = jax.lax.custom_root(lambda t: evaluate(t)[0], start, refine, solve_tangent)
     return jax.lax.select(
-        jnp.abs(slope(angle)) <= tolerance, angle, jnp.full_like(angle, jnp.nan)
+        jnp.abs(evaluate(angle)[0]) <= tolerance, angle, jnp.full_like(angle, jnp.nan)
     )
 
 
@@ -168,19 +162,22 @@ def _triangularity(r_cos, z_sin, m, n, nfp, n_theta):
 
         r = radius(theta)
         z = jnp.sin(phase(theta)) @ z_sin
-        top = _stationary_angle(
-            lambda t: jnp.cos(phase(t)) @ (m * z_sin),
-            lambda t: -jnp.sin(phase(t)) @ (m**2 * z_sin),
-            theta[jnp.argmax(z)],
-            eps * jnp.sum(jnp.abs(m * z_sin)),
+
+        def height_slope(t):
+            p = phase(t)
+            return jnp.cos(p) @ (m * z_sin), -jnp.sin(p) @ (m**2 * z_sin)
+
+        top = _newton_root(
+            height_slope, theta[jnp.argmax(z)], eps * jnp.sum(jnp.abs(m * z_sin))
         )
 
+        def radius_slope(t):
+            p = phase(t)
+            return -jnp.sin(p) @ (m * r_cos), -jnp.cos(p) @ (m**2 * r_cos)
+
         def radial_extremum(index):
-            t = _stationary_angle(
-                lambda t: -jnp.sin(phase(t)) @ (m * r_cos),
-                lambda t: -jnp.cos(phase(t)) @ (m**2 * r_cos),
-                theta[index],
-                eps * jnp.sum(jnp.abs(m * r_cos)),
+            t = _newton_root(
+                radius_slope, theta[index], eps * jnp.sum(jnp.abs(m * r_cos))
             )
             return radius(t)
 

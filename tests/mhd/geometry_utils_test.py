@@ -132,6 +132,30 @@ def test_boundary_geometry_gradients(name):
                 )
 
 
+def test_max_elongation_of_toroidally_varying_ellipses():
+    # The circular axis has planar normal sections with horizontal semiaxis a
+    # and vertical semiaxis b0 + b1*cos(3*phi). The tallest is at phi=pi/3.
+    a, b0 = 0.25, 0.6
+
+    def elongation(b1):
+        wout = vmec_utils.VmecppWOut.model_construct(
+            lasym=False,
+            nfp=3,
+            xm=np.array([0, 0, 1, 1, 1]),
+            xn=np.array([0, 3, -3, 0, 3]),
+            rmnc=jnp.array([10.0, 0.0, 0.0, a, 0.0])[:, None],
+            zmns=jnp.array([0.0, 0.0, b1 / 2, b0, b1 / 2])[:, None],
+            raxis_cc=jnp.array([10.0, 0.0]),
+            zaxis_cs=jnp.zeros(2),
+        )
+        return geometry_utils.max_elongation(wout, 128, 7)
+
+    with vmecpp.enable_x64(True):
+        value, gradient = jax.jit(jax.value_and_grad(elongation))(-0.2)
+    np.testing.assert_allclose(value, (b0 + 0.2) / a, rtol=3e-8)
+    np.testing.assert_allclose(gradient, -1 / a, rtol=5e-4)
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_elongation_value(name):
     with vmecpp.enable_x64(True):
