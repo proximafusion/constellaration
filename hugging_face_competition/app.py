@@ -7,7 +7,6 @@ import pandas as pd
 from about import PROBLEM_TYPES, results_repo
 from datasets import load_dataset
 from evaluation import evaluate_problem, load_boundary
-from gradio_leaderboard import Leaderboard
 from huggingface_hub import HfApi
 from submit import submit_boundary
 from utils import (
@@ -100,22 +99,10 @@ def gradio_interface() -> gr.Blocks:
             with gr.TabItem("🚀 Leaderboard", elem_id="boundary-benchmark-tab-table"):
                 gr.Markdown("# Boundary Design Leaderboard")
 
-                leaderboard_table = Leaderboard(
+                leaderboard_table = gr.Dataframe(
                     value=get_leaderboard(),
                     datatype=["date", "str", "html", "number", "html"],
-                    select_columns=[
-                        "submission time",
-                        "problem type",
-                        "user",
-                        "score",
-                        "full results",
-                    ],
-                    search_columns=["submission time", "score", "user"],
-                    # hide_columns=["result_filename", "submission_filename",
-                    #     "objective", "minimize_objective", "boundary_json",
-                    #     "evaluated"],
-                    filter_columns=["problem type"],
-                    render=True,
+                    interactive=False,
                 )
                 leaderboard_timer = gr.Timer(60)
                 leaderboard_timer.tick(get_leaderboard, outputs=leaderboard_table)

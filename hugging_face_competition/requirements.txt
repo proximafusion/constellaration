@@ -1,6 +1,5 @@
 constellaration==0.2.6  # Frozen benchmark version. See https://github.com/proximafusion/constellaration#reproducibility-and-benchmark-versions
-gradio
+gradio>=6.17,<7
 datasets
 huggingface_hub
-gradio-leaderboard
 plotly
