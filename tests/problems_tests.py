@@ -113,6 +113,23 @@ def test_simple_to_build_finite_beta_problem(metrics):
     )
 
 
+def test_simple_to_build_finite_beta_nemov_constraint(metrics):
+    problem = problems.SimpleToBuildFiniteBetaQIStellarator()
+    objective, constraints = problem.alm_objective_constraints(metrics)
+    over_cap = metrics.model_copy(update={"mean_nemov_gamma_c": 0.012})
+    over_cap_objective, over_cap_constraints = problem.alm_objective_constraints(
+        over_cap
+    )
+
+    assert objective == over_cap_objective
+    # The Nemov residual precedes the three beta residuals.
+    assert constraints[-4] == pytest.approx(-0.5)
+    assert over_cap_constraints[-4] == pytest.approx(0.2)
+    np.testing.assert_array_equal(over_cap_constraints[:-4], constraints[:-4])
+    np.testing.assert_array_equal(over_cap_constraints[-3:], constraints[-3:])
+    assert not problem.is_feasible(over_cap)
+
+
 @pytest.mark.parametrize(
     "problem_type",
     [problems.MaximumBetaQIStellarator, problems.SimpleToBuildFiniteBetaQIStellarator],
