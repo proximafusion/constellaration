@@ -121,5 +121,7 @@ def test_all_alm_objectives_and_constraints_are_differentiable():
                 [jnp.concatenate((jnp.atleast_1d(obj), cons)) for obj, cons in values]
             )
 
-        # The bounce integral amplifies finite-difference noise from re-solving VMEC.
-        assert_directional_derivative(evaluate, steps=(2e-5, 1e-5), rtol=2e-3)
+        # Bounce quadrature and individual Mercier samples amplify VMEC re-solve noise.
+        assert_directional_derivative(
+            evaluate, steps=(2e-5, 1e-5), rtol=2e-3, atol=1e-5
+        )

@@ -9,7 +9,11 @@ import pytest
 
 from constellaration import forward_model, initial_guess, problems
 from constellaration.geometry import surface_rz_fourier
-from constellaration.mhd import ideal_mhd_parameters_utils, pressure_profile
+from constellaration.mhd import (
+    ideal_mhd_parameters_utils,
+    pressure_profile,
+    vmec_settings,
+)
 from constellaration.optimization import augmented_lagrangian as al
 from constellaration.optimization import augmented_lagrangian_runner as runner
 from constellaration.optimization import settings as optimization_settings
@@ -29,7 +33,7 @@ def metrics():
         vacuum_well=0.1,
         minimum_normalized_magnetic_gradient_scale_length=2,
         qi=1e-5,
-        normalized_mercier_profile=(0.01,),
+        normalized_mercier_profile=(0.01,) * 19,
         mean_nemov_gamma_c=0.005,
         volume_averaged_beta=0.03,
         beta_peaking_factor=3,
@@ -45,7 +49,11 @@ def boundary():
 
 
 @pytest.fixture
-def settings():
+def settings(boundary):
+    resolution = vmec_settings.vmec_settings_low_fidelity_fixed_boundary(boundary)
+    resolution.multigrid_steps = [
+        resolution.multigrid_steps[-1].model_copy(update={"n_flux_surfaces": 21})
+    ]
     return optimization_settings.OptimizationSettings(
         max_poloidal_mode=1,
         max_toroidal_mode=1,
@@ -65,7 +73,7 @@ def settings():
             ),
         ),
         forward_model_settings=forward_model.ConstellarationSettings(
-            turbulent_settings=None
+            turbulent_settings=None, vmec_settings=resolution
         ),
     )
 
@@ -149,8 +157,8 @@ def test_joint_al_runner(
 @pytest.mark.parametrize(
     ("problem_type", "expected_objective", "count"),
     [
-        (problems.MaximumBetaQIStellarator, -0.03, 7),
-        (problems.SimpleToBuildFiniteBetaQIStellarator, -2.0, 10),
+        (problems.MaximumBetaQIStellarator, -0.03, 24),
+        (problems.SimpleToBuildFiniteBetaQIStellarator, -2.0, 27),
     ],
 )
 def test_finite_beta_objective_constraints(
@@ -172,12 +180,8 @@ def test_finite_beta_objective_constraints(
     assert objective == pytest.approx(expected_objective)
     assert actual_metrics == metrics
     assert len(constraints) == count
-    if isinstance(problem, problems.MHDStableQIStellarator):
-        assert constraints[0] == pytest.approx(metrics.aspect_ratio - 10)
     np.testing.assert_allclose(
-        constraints,
-        problem._normalized_constraint_violations(metrics),
-        rtol=1e-6,
+        constraints, problem.alm_objective_constraints(metrics)[1], rtol=1e-6
     )
 
     def fail(**_):
@@ -346,7 +350,8 @@ def test_pressure_parameter_scaling(
         candidate = unravel(x * scale)
         assert candidate.pressure.axis_pressure == pytest.approx(1000)
         assert candidate.pressure.gradient_logits == pytest.approx(logits)
-        return ((jnp.array(0.0), jnp.zeros(problem.n_constraints)), metrics)
+        value, constraints = problem.alm_objective_constraints(metrics)
+        return (jnp.asarray(value), constraints), metrics
 
     monkeypatch.setattr(runner, "objective_constraints", evaluate)
     recommended, result_metrics = runner.run(

@@ -326,6 +326,8 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
     _gamma_c_upper_bound: pydantic.PositiveFloat = 0.01
     _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.225
 
+    n_constraints: ClassVar[int]
+
     mercier_softmin_temperature: float = pydantic.Field(
         default=1e-3, gt=0, allow_inf_nan=False
     )
@@ -343,32 +345,51 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
             return None
         assert metrics.qi is not None
         mercier = metrics.normalized_mercier_profile
-        if mercier is None or len(mercier) == 0 or not np.all(np.isfinite(mercier)):
+        if mercier is None or len(mercier) == 0:
+            return None
+        first = self._first_mercier_surface(len(mercier) + 2)
+        mercier = mercier[first - 1 :]
+        if not np.all(np.isfinite(mercier)):
             return None
         assert metrics.mean_nemov_gamma_c is not None
         if metrics.qi < 0 or metrics.mean_nemov_gamma_c < 0:
             return None
 
-        return self._finite_beta_constraints(metrics, np)
-
-    def _finite_beta_constraints(self, metrics, xp, *, use_mercier_profile=False):
-        legacy = self._normalized_qi_constraints(metrics, xp)
-        profile = metrics.normalized_mercier_profile
-        if profile is None or len(profile) == 0:
-            raise ValueError("Finite-beta QI problems require a Mercier profile")
-        values = xp.asarray(profile)
+        legacy, gamma = self._qi_gamma_constraints(metrics, np)
         temperature = self.mercier_softmin_temperature
-        if use_mercier_profile:
-            s = xp.arange(1, values.size + 1, dtype=values.dtype) / (values.size + 1)
-            # A sufficient floor for a nonnegative conservative soft minimum.
-            # The fixed positive radial weights only condition the optimizer.
-            mercier = (temperature * np.log(values.size) - values) * s**1.5
-        else:
-            mercier = temperature * xp.logaddexp.reduce(-values / temperature)
+        softmin_residual = temperature * np.logaddexp.reduce(
+            -np.asarray(mercier) / temperature
+        )
+        return legacy, softmin_residual, gamma
+
+    def _qi_gamma_constraints(self, metrics, xp):
+        legacy = self._normalized_qi_constraints(metrics, xp)
         gamma = metrics.mean_nemov_gamma_c
         if gamma is None:
             raise ValueError("Finite-beta QI problems require Nemov Gamma_c")
-        return legacy, mercier, gamma / self._gamma_c_upper_bound - 1
+        return legacy, gamma / self._gamma_c_upper_bound - 1
+
+    def _finite_beta_constraints(self, metrics):
+        legacy, gamma = self._qi_gamma_constraints(metrics, jnp)
+        profile = metrics.normalized_mercier_profile
+        if profile is None or len(profile) == 0:
+            raise ValueError("Finite-beta QI problems require a Mercier profile")
+        first = self._first_mercier_surface(len(profile) + 2)
+        values = jnp.asarray(profile)[first - 1 :]
+        s = jnp.arange(first, len(profile) + 1, dtype=values.dtype) / (len(profile) + 1)
+        # A sufficient floor for a nonnegative conservative soft minimum.
+        floor = self.mercier_softmin_temperature * np.log(values.size)
+        return legacy, (floor - values) * s**1.5, gamma
+
+    @staticmethod
+    def _first_mercier_surface(n_flux_surfaces: int) -> int:
+        # Keep s >= 1/10 on the fixed VMEC grid, including equality.
+        return (n_flux_surfaces - 1 + 9) // 10
+
+    def n_alm_constraints(self, n_flux_surfaces: int) -> int:
+        """Replace the reported Mercier soft minimum with the retained samples."""
+        n_mercier = n_flux_surfaces - 1 - self._first_mercier_surface(n_flux_surfaces)
+        return self.n_constraints - 1 + n_mercier
 
     def _with_required_metrics(
         self, settings: forward_model.ConstellarationSettings
@@ -421,9 +442,9 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
 
     There is no minimum beta or beta-peaking constraint.
     All bounds are enforced without a relative feasibility tolerance. Mercier
-    is evaluated on interior VMEC radial samples. Nemov Γ_c is a confinement
-    proxy. Toroidal current is zero, and edge flux is
-    estimated for an approximately 1 T axis field.
+    is evaluated on interior VMEC samples with normalized toroidal flux
+    s >= 0.1. Nemov Γ_c is a confinement proxy. Toroidal current is zero, and
+    edge flux is estimated for an approximately 1 T axis field.
 
     Scoring:
         * Maximizes VMEC's volume-averaged beta, expressed as a fraction.
@@ -441,26 +462,17 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
 
     _aspect_ratio_upper_bound: pydantic.PositiveFloat = 12.0
 
-    alm_constraint_count: ClassVar[int] = 7
-
-    @property
-    def n_constraints(self) -> int:
-        return self.alm_constraint_count
+    n_constraints: ClassVar[int] = 7
+    """Number of reported constraint groups, not the AL residual dimension."""
 
     def alm_objective_constraints(
         self,
         metrics: forward_model.ConstellarationMetrics,
-        *,
-        use_mercier_profile: bool = False,
     ) -> tuple[float | jax.Array, jax.Array]:
         beta = metrics.volume_averaged_beta
         assert beta is not None
-        legacy, mercier, gamma = self._finite_beta_constraints(
-            metrics, jnp, use_mercier_profile=use_mercier_profile
-        )
-        return -beta, jnp.concatenate(
-            (legacy, jnp.atleast_1d(mercier), jnp.stack((gamma,)))
-        )
+        legacy, mercier, gamma = self._finite_beta_constraints(metrics)
+        return -beta, jnp.concatenate((legacy, mercier, jnp.stack((gamma,))))
 
     def _normalized_constraint_violations(
         self, metrics: forward_model.ConstellarationMetrics
@@ -508,9 +520,9 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
            divided by VMEC's volume-averaged beta.
 
     All bounds are enforced without a relative feasibility tolerance. Mercier
-    is evaluated on interior VMEC radial samples. Nemov Γ_c is a confinement
-    proxy. Toroidal current is zero, and edge flux is
-    estimated for an approximately 1 T axis field.
+    is evaluated on interior VMEC samples with normalized toroidal flux
+    s >= 0.1. Nemov Γ_c is a confinement proxy. Toroidal current is zero, and
+    edge flux is estimated for an approximately 1 T axis field.
 
     Scoring:
         * Maximizes the minimum normalized magnetic gradient scale length at the
@@ -529,21 +541,14 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
 
     _aspect_ratio_upper_bound: pydantic.PositiveFloat = 5.0
 
-    alm_constraint_count: ClassVar[int] = 10
-
-    @property
-    def n_constraints(self) -> int:
-        return self.alm_constraint_count
+    n_constraints: ClassVar[int] = 10
+    """Number of reported constraint groups, not the AL residual dimension."""
 
     def alm_objective_constraints(
         self,
         metrics: forward_model.ConstellarationMetrics,
-        *,
-        use_mercier_profile: bool = False,
     ) -> tuple[float | jax.Array, jax.Array]:
-        residuals = self._finite_beta_constraints(
-            metrics, jnp, use_mercier_profile=use_mercier_profile
-        )
+        residuals = self._finite_beta_constraints(metrics)
         return (
             -metrics.minimum_normalized_magnetic_gradient_scale_length,
             self._append_beta_constraints(residuals, metrics, jnp),
