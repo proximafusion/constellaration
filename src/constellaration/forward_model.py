@@ -111,7 +111,7 @@ def forward_model(
     boundary: surface_rz_fourier.SurfaceRZFourier,
     ideal_mhd_parameters: ideal_mhd_parameters_module.IdealMHDParameters | None = None,
     settings: ConstellarationSettings | None = None,
-) -> tuple[ConstellarationMetrics, vmec_utils.VmecppWOut]:
+) -> ConstellarationMetrics:
     """Runs the forward model.
 
     Args:
@@ -142,7 +142,7 @@ def forward_model(
         vmec_settings=vmec_settings,
     )
 
-    return metrics_from_equilibrium(equilibrium, settings), equilibrium
+    return metrics_from_equilibrium(equilibrium, settings)
 
 
 def metrics_from_equilibrium(

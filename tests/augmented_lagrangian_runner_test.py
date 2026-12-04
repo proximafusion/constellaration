@@ -113,7 +113,7 @@ def test_joint_al_runner(
         calls.append((boundary, ideal_mhd_parameters))
         if len(calls) == 2:
             raise RuntimeError("VMEC++ did not converge")
-        return metrics, None
+        return metrics
 
     def to_inputs(design):
         designs.append(design)
@@ -169,7 +169,7 @@ def test_finite_beta_objective_constraints(
         boundary=boundary,
         pressure=pressure_profile.IntegratedBernsteinProfile(axis_pressure=1000),
     )
-    monkeypatch.setattr(forward_model, "forward_model", lambda **_: (metrics, None))
+    monkeypatch.setattr(forward_model, "forward_model", lambda **_: metrics)
     (objective, constraints), actual_metrics = runner.objective_constraints(
         jnp.zeros(1),
         jnp.ones(1),
@@ -200,7 +200,7 @@ def test_finite_beta_objective_constraints(
     np.testing.assert_array_equal(constraints, np.full(count, runner.NAN_TO_HIGH_VALUE))
 
     incomplete = metrics.model_copy(update={"volume_averaged_beta": None})
-    monkeypatch.setattr(forward_model, "forward_model", lambda **_: (incomplete, None))
+    monkeypatch.setattr(forward_model, "forward_model", lambda **_: incomplete)
     (objective, constraints), actual_metrics = runner.objective_constraints(
         jnp.zeros(1),
         jnp.ones(1),
@@ -283,7 +283,7 @@ def test_boundary_only_runner(
             assert ideal_mhd_parameters.pressure.coefficients == pytest.approx(
                 expected.coefficients
             )
-        return metrics, None
+        return metrics
 
     def to_inputs(candidate):
         assert candidate.pressure == pressure
