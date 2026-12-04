@@ -122,12 +122,15 @@ def test_reference_metrics(name):
         assert actual_values.pop(key) == pytest.approx(
             expected_values.pop(key), abs=1e-3
         )
-    # Newton refinement can lower the legacy sampled minimum.
-    key = "minimum_normalized_magnetic_gradient_scale_length"
-    assert 0 < actual_values.pop(key) <= expected_values.pop(key) * (1 + 3e-5)
+    # Smooth bounce crossings and nested shuffling replace the hard QI contours.
+    key = "qi"
+    assert actual_values.pop(key) == pytest.approx(expected_values.pop(key), rel=0.004)
     # Local cubic interpolation and a smooth mask replace the legacy hard mask.
     key = "flux_compression_in_regions_of_bad_curvature"
     assert actual_values.pop(key) == pytest.approx(expected_values.pop(key), abs=0.003)
+    # Newton refinement can lower the legacy sampled minimum.
+    key = "minimum_normalized_magnetic_gradient_scale_length"
+    assert 0 < actual_values.pop(key) <= expected_values.pop(key) * (1 + 3e-5)
     assert actual_values == pytest.approx(expected_values, rel=3e-5, abs=1e-8)
 
 
