@@ -130,7 +130,9 @@ def test_all_alm_objectives_and_constraints_are_differentiable():
                 [jnp.concatenate((jnp.atleast_1d(obj), cons)) for obj, cons in values]
             )
 
-        # Bounce quadrature and individual Mercier samples amplify VMEC re-solve noise.
+        # Bounce quadrature and individual Mercier samples amplify VMEC re-solve
+        # noise. Allow the observed cross-platform noise floor near zero while
+        # keeping the relative check for larger derivatives.
         assert_directional_derivative(
-            evaluate, steps=(2e-5, 1e-5), rtol=2e-3, atol=1e-5
+            evaluate, steps=(2e-5, 1e-5), rtol=2e-3, atol=3e-5
         )
