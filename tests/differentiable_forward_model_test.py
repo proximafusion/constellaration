@@ -9,6 +9,7 @@ from constellaration.mhd import (
     pressure_profile,
     vmec_settings,
 )
+from constellaration.omnigeneity import gamma_c
 from tests.equilibrium_reference_test import reference_inputs
 from tests.utils.vmec_utils_test import assert_directional_derivative
 
@@ -56,7 +57,7 @@ def case():
     return design, settings
 
 
-def test_design_inputs_match_vmec_pressure_and_flux():
+def test_differentiable_metrics_expose_full_mercier_profile():
     reference, settings = case()
     mhd = ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(reference)
     with vmecpp.enable_x64(True):
@@ -71,6 +72,13 @@ def test_design_inputs_match_vmec_pressure_and_flux():
         s = (np.arange(wout["pres"].size - 1) + 0.5) / (wout["pres"].size - 1)
         pressure = np.polynomial.polynomial.polyval(s, mhd.pressure.coefficients)
         np.testing.assert_allclose(wout["pres"][1:], pressure, rtol=1e-12)
+        profile = jnp.asarray(metrics.normalized_mercier_profile)
+        assert profile.shape == (27,)
+        assert profile.dtype == jnp.float64
+        assert np.all(np.isfinite(profile))
+        np.testing.assert_array_equal(
+            metrics.to_reporting_metrics().normalized_mercier_profile, profile
+        )
         assert metrics.qi is not None
         assert metrics.flux_compression_in_regions_of_bad_curvature is not None
 
@@ -88,7 +96,7 @@ def test_all_alm_objectives_and_constraints_are_differentiable():
     ]
     profile = reference.pressure
     assert profile is not None
-    settings = problems.MaximumBetaQIStellarator()._with_required_metrics(settings)
+    settings.gamma_c_settings = gamma_c.GammaCSettings()
     with vmecpp.enable_x64(True):
         model = differentiable_forward_model.make_forward_model(reference, settings)
         r = jnp.asarray(reference.boundary.r_cos)

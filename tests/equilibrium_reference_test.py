@@ -106,6 +106,12 @@ def test_reference_metrics(name):
     )
     actual = forward_model.metrics_from_equilibrium(wout, settings)
     actual_values, expected_values = actual.model_dump(), expected.model_dump()
+    # Legacy fixtures only stored the reduced Mercier metric.
+    expected_values.pop("normalized_mercier_profile")
+    np.testing.assert_allclose(
+        actual_values.pop("normalized_mercier_profile"),
+        wout.DMerc[1:-1] * wout.phi[-1] ** 2,
+    )
     # The legacy fixtures do not request the opt-in Nemov metric.
     assert actual_values.pop("mean_nemov_gamma_c") is None
     assert expected_values.pop("mean_nemov_gamma_c") is None

@@ -29,7 +29,7 @@ def metrics():
         vacuum_well=0.1,
         minimum_normalized_magnetic_gradient_scale_length=2,
         qi=1e-5,
-        minimum_normalized_mercier_criterion=0.01,
+        normalized_mercier_profile=(0.01,),
         mean_nemov_gamma_c=0.005,
         volume_averaged_beta=0.03,
         beta_peaking_factor=3,

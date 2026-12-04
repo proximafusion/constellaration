@@ -326,29 +326,45 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
     _gamma_c_upper_bound: pydantic.PositiveFloat = 0.01
     _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.225
 
+    mercier_softmin_temperature: float = pydantic.Field(
+        default=1e-3, gt=0, allow_inf_nan=False
+    )
+
     def _common_constraint_violations(
         self, metrics: forward_model.ConstellarationMetrics
     ) -> tuple[np.ndarray, float, float] | None:
         """Return the QI, Mercier and Nemov Γ_c residuals."""
         required = (
             metrics.qi,
-            metrics.minimum_normalized_mercier_criterion,
             metrics.mean_nemov_gamma_c,
             metrics.volume_averaged_beta,
         )
         if any(value is None or not np.isfinite(value) for value in required):
             return None
         assert metrics.qi is not None
-        assert metrics.minimum_normalized_mercier_criterion is not None
+        mercier = metrics.normalized_mercier_profile
+        if mercier is None or len(mercier) == 0 or not np.all(np.isfinite(mercier)):
+            return None
         assert metrics.mean_nemov_gamma_c is not None
         if metrics.qi < 0 or metrics.mean_nemov_gamma_c < 0:
             return None
 
         return self._finite_beta_constraints(metrics, np)
 
-    def _finite_beta_constraints(self, metrics, xp):
+    def _finite_beta_constraints(self, metrics, xp, *, use_mercier_profile=False):
         legacy = self._normalized_qi_constraints(metrics, xp)
-        mercier = -metrics.minimum_normalized_mercier_criterion
+        profile = metrics.normalized_mercier_profile
+        if profile is None or len(profile) == 0:
+            raise ValueError("Finite-beta QI problems require a Mercier profile")
+        values = xp.asarray(profile)
+        temperature = self.mercier_softmin_temperature
+        if use_mercier_profile:
+            s = xp.arange(1, values.size + 1, dtype=values.dtype) / (values.size + 1)
+            # A sufficient floor for a nonnegative conservative soft minimum.
+            # The fixed positive radial weights only condition the optimizer.
+            mercier = (temperature * np.log(values.size) - values) * s**1.5
+        else:
+            mercier = temperature * xp.logaddexp.reduce(-values / temperature)
         gamma = metrics.mean_nemov_gamma_c
         if gamma is None:
             raise ValueError("Finite-beta QI problems require Nemov Gamma_c")
@@ -357,11 +373,18 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
     def _with_required_metrics(
         self, settings: forward_model.ConstellarationSettings
     ) -> forward_model.ConstellarationSettings:
-        if settings.gamma_c_settings is None:
-            return settings.model_copy(
-                update={"gamma_c_settings": gamma_c.GammaCSettings()}
+        update: dict[str, object] = {
+            "gamma_c_settings": settings.gamma_c_settings or gamma_c.GammaCSettings(),
+        }
+        if settings.vmec_settings is None:
+            update["vmec_preset_settings"] = settings.vmec_preset_settings.model_copy(
+                update={"force_balance_mercier": True}
             )
-        return settings
+        else:
+            update["vmec_settings"] = settings.vmec_settings.model_copy(
+                update={"force_balance_mercier": True}
+            )
+        return settings.model_copy(update=update)
 
     def evaluate(self, design: Design) -> EvaluationSingleObjective:
         if design.pressure is None:
@@ -425,12 +448,19 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
         return self.alm_constraint_count
 
     def alm_objective_constraints(
-        self, metrics: forward_model.ConstellarationMetrics
+        self,
+        metrics: forward_model.ConstellarationMetrics,
+        *,
+        use_mercier_profile: bool = False,
     ) -> tuple[float | jax.Array, jax.Array]:
         beta = metrics.volume_averaged_beta
         assert beta is not None
-        legacy, mercier, gamma = self._finite_beta_constraints(metrics, jnp)
-        return -beta, jnp.concatenate((legacy, jnp.stack((mercier, gamma))))
+        legacy, mercier, gamma = self._finite_beta_constraints(
+            metrics, jnp, use_mercier_profile=use_mercier_profile
+        )
+        return -beta, jnp.concatenate(
+            (legacy, jnp.atleast_1d(mercier), jnp.stack((gamma,)))
+        )
 
     def _normalized_constraint_violations(
         self, metrics: forward_model.ConstellarationMetrics
@@ -506,9 +536,14 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
         return self.alm_constraint_count
 
     def alm_objective_constraints(
-        self, metrics: forward_model.ConstellarationMetrics
+        self,
+        metrics: forward_model.ConstellarationMetrics,
+        *,
+        use_mercier_profile: bool = False,
     ) -> tuple[float | jax.Array, jax.Array]:
-        residuals = self._finite_beta_constraints(metrics, jnp)
+        residuals = self._finite_beta_constraints(
+            metrics, jnp, use_mercier_profile=use_mercier_profile
+        )
         return (
             -metrics.minimum_normalized_magnetic_gradient_scale_length,
             self._append_beta_constraints(residuals, metrics, jnp),
@@ -533,9 +568,9 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
         return xp.concatenate(
             (
                 legacy,
+                xp.atleast_1d(mercier),
                 xp.stack(
                     (
-                        mercier,
                         gamma,
                         (0.03 - beta) / 0.03,
                         (2.9 - peaking) / 3.0,

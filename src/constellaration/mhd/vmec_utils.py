@@ -492,6 +492,9 @@ def build_vmecpp_indata(
     # indata.aphi is left to its default value
 
     indata.delt = vmec_settings.time_step
+    if vmec_settings.force_balance_mercier:
+        indata.lbsubs = True
+        indata.always_fix_m1_gauge = True
 
     # indata.{tcon0,lforbal} are left to their default values
 

@@ -1,5 +1,4 @@
 {
-    "mercier_softmin_temperature": 0.001,
     "vmec_preset_settings": {
         "fidelity": "from_boundary_resolution",
         "verbose": false,
