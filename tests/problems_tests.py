@@ -195,7 +195,11 @@ def test_candidate_pressure_reaches_forward_model(monkeypatch, metrics):
     candidate = problems.Design(boundary=boundary, pressure=pressure)
 
     def evaluate(boundary, ideal_mhd_parameters, settings):
-        assert boundary is candidate.boundary
+        expected = surface_rz_fourier.to_standard_orientation(
+            candidate.boundary, canonicalize_toroidal_origin=True
+        )
+        np.testing.assert_array_equal(boundary.r_cos, expected.r_cos)
+        np.testing.assert_array_equal(boundary.z_sin, expected.z_sin)
         assert ideal_mhd_parameters.pressure == pressure_profile.to_power_series(
             pressure
         )

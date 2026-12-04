@@ -1728,80 +1728,81 @@ def _is_theta_counterclockwise(surface: SurfaceRZFourier) -> bool:
     return bool(dz_dtheta[0] >= 0)
 
 
-def _surface_shift_theta_by_pi(surface: SurfaceRZFourier) -> SurfaceRZFourier:
-    """Return a copy of the surface where theta=0 is shifted by pi.
-
-    Due to Fourier properties, shifting theta by pi multiplies each coefficient
-    by (-1)^m where m is the poloidal mode number.
-    """
-    sign = (-1) ** surface.poloidal_modes
-    r_cos = sign * surface.r_cos
-    z_sin = sign * surface.z_sin
-    if not surface.is_stellarator_symmetric:
-        assert surface.r_sin is not None
-        assert surface.z_cos is not None
-        r_sin = sign * surface.r_sin
-        z_cos = sign * surface.z_cos
-    else:
-        r_sin = None
-        z_cos = None
-    return surface.model_copy(
-        update=dict(
-            r_cos=r_cos,
-            z_sin=z_sin,
-            r_sin=r_sin,
-            z_cos=z_cos,
-        )
-    )
-
-
-def _surface_change_theta_sign(surface: SurfaceRZFourier) -> SurfaceRZFourier:
-    """Return a copy of the surface where the direction of theta is reversed.
-
-    Flipping theta is equivalent to replacing n -> -n in the Fourier representation,
-    which reverses the toroidal mode array. For sine terms the sign is also flipped.
-    The m=0 modes are unaffected by the theta flip and must be restored.
-    """
-    r_cos = np.asarray(surface.r_cos)[:, ::-1]
-    z_sin = -np.asarray(surface.z_sin)[:, ::-1]
-    if surface.is_stellarator_symmetric:
-        # m=0 modes are not affected by theta sign flip; undo the reversal
-        r_cos = r_cos.copy()
-        z_sin = z_sin.copy()
-        r_cos[0] = r_cos[0, ::-1]
-        z_sin[0] = -z_sin[0, ::-1]
-    if not surface.is_stellarator_symmetric:
-        assert surface.r_sin is not None
-        assert surface.z_cos is not None
-        r_sin = -np.asarray(surface.r_sin)[:, ::-1]
-        z_cos = np.asarray(surface.z_cos)[:, ::-1]
-    else:
-        r_sin = None
-        z_cos = None
-    return surface.model_copy(
-        update=dict(
-            r_cos=r_cos,
-            z_sin=z_sin,
-            r_sin=r_sin,
-            z_cos=z_cos,
-        )
-    )
-
-
-def to_standard_orientation(surface: SurfaceRZFourier) -> SurfaceRZFourier:
+def to_standard_orientation(
+    surface: SurfaceRZFourier, *, canonicalize_toroidal_origin: bool = False
+) -> SurfaceRZFourier:
     """Return a copy of the surface where theta=0 is on the outside and theta increases
     in the counterclockwise direction (in an r-z cross-section).
 
-    This normalization only applies to stellarator-symmetric surfaces. Non-symmetric
-    surfaces are returned unchanged.
+    Optionally choose a common representative for origins separated by half a
+    field period. Both candidates are oriented poloidally before comparing them;
+    the candidate with the larger coefficient at their largest absolute difference
+    is selected (ties use the first coefficient in flattened R, then Z order).
+
+    This map supports JAX transformations and is differentiable within each
+    orientation branch. It is not globally continuous at branch switches, so use
+    it for benchmark evaluation or initialization, outside gradient-based updates.
+    It does not canonicalize general poloidal reparameterizations or arbitrary rotations
+    of non-stellarator-symmetric boundaries.
+
+    Args:
+        surface: Boundary to orient.
+        canonicalize_toroidal_origin: Also remove the half-field-period ambiguity.
+
+    Returns:
+        Oriented boundary. Non-symmetric surfaces are unchanged unless toroidal
+        canonicalization is requested.
+
+    Raises:
+        NotImplementedError: If toroidal canonicalization is requested for a
+            non-stellarator-symmetric surface.
     """
     if not surface.is_stellarator_symmetric:
+        if canonicalize_toroidal_origin:
+            raise NotImplementedError(
+                "Toroidal canonicalization requires a stellarator-symmetric surface."
+            )
         logger.warning(
             "The surface is not stellarator symmetric, therefore it was not modified."
         )
         return surface
-    if not _is_theta_external(surface):
-        surface = _surface_shift_theta_by_pi(surface)
-    if not _is_theta_counterclockwise(surface):
-        surface = _surface_change_theta_sign(surface)
-    return surface
+    if canonicalize_toroidal_origin:
+        toroidal_sign = np.where(surface.toroidal_modes % 2, -1, 1)
+        shifted = surface.model_copy(
+            update=dict(
+                r_cos=surface.r_cos * toroidal_sign,
+                z_sin=surface.z_sin * toroidal_sign,
+            )
+        )
+        original = to_standard_orientation(surface)
+        shifted = to_standard_orientation(shifted)
+        difference = jnp.concatenate(
+            (
+                (original.r_cos - shifted.r_cos).ravel(),
+                (original.z_sin - shifted.z_sin).ravel(),
+            )
+        )
+        use_shifted = difference[jnp.argmax(jnp.abs(difference))] < 0
+        return surface.model_copy(
+            update=dict(
+                r_cos=jnp.where(use_shifted, shifted.r_cos, original.r_cos),
+                z_sin=jnp.where(use_shifted, shifted.z_sin, original.z_sin),
+            )
+        )
+
+    # Exact endpoint formulas avoid sin(pi) roundoff changing a branch decision.
+    odd_m = surface.poloidal_modes % 2 != 0
+    external = jnp.sum(jnp.where(odd_m, surface.r_cos, 0)) >= 0
+    poloidal_sign = jnp.where(odd_m & ~external, -1, 1)
+    r_cos = jnp.asarray(surface.r_cos) * poloidal_sign
+    z_sin = jnp.asarray(surface.z_sin) * poloidal_sign
+    reverse_theta = jnp.sum(surface.poloidal_modes * z_sin) < 0
+    orientation_sign = 1 - 2 * (reverse_theta & (surface.poloidal_modes != 0))
+    # Reversing theta swaps n and -n for m > 0; m = 0 is independent of theta.
+    indices = surface.max_toroidal_mode + orientation_sign * surface.toroidal_modes
+    return surface.model_copy(
+        update=dict(
+            r_cos=jnp.take_along_axis(r_cos, indices, axis=1),
+            z_sin=orientation_sign * jnp.take_along_axis(z_sin, indices, axis=1),
+        )
+    )

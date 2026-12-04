@@ -1,9 +1,12 @@
+from unittest import mock
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from constellaration import forward_model, problems
+from constellaration import forward_model, mhd_stable_qi_scoring, problems
 from constellaration.geometry import surface_rz_fourier
+from constellaration.mhd import ideal_mhd_parameters_utils, pressure_profile, vmec_utils
 from constellaration.optimization import (
     augmented_lagrangian_runner,
     scipy_minimize_runner,
@@ -214,3 +217,114 @@ def test_optimizer_iota_constraints(
             settings=settings,
         )
         assert float(constraints[iota_idx]) == pytest.approx(expected, abs=1e-7)
+
+
+@pytest.fixture
+def equivalent_boundaries() -> list[surface_rz_fourier.SurfaceRZFourier]:
+    boundary = surface_rz_fourier.SurfaceRZFourier(
+        r_cos=np.array([[0.0, 2.0, 0.125], [0.0, 0.5, 0.0]]),
+        z_sin=np.array([[0.0, 0.0, -0.0625], [0.0, 0.25, 0.0]]),
+        n_field_periods=3,
+    )
+    sign = np.where(boundary.toroidal_modes % 2, -1, 1)
+    shifted = boundary.model_copy(
+        update=dict(r_cos=boundary.r_cos * sign, z_sin=boundary.z_sin * sign)
+    )
+    return [boundary, shifted]
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        problems.GeometricalProblem(),
+        problems.SimpleToBuildQIStellarator(),
+        problems.MHDStableQIStellarator(),
+        problems.MHDStableQIStellaratorMedium(),
+        problems.MHDStableQIStellaratorLoose(),
+        problems.MaximumBetaQIStellarator(),
+        problems.SimpleToBuildFiniteBetaQIStellarator(),
+    ],
+)
+def test_evaluators_standardize_equivalent_boundaries(
+    monkeypatch, equivalent_boundaries, problem
+) -> None:
+    metrics = _get_test_metrics().model_copy(
+        update=dict(
+            normalized_mercier_profile=(0.01,),
+            mean_nemov_gamma_c=0.005,
+            volume_averaged_beta=0.03,
+            beta_peaking_factor=3.0,
+        )
+    )
+    model = mock.Mock(return_value=(metrics, None))
+    monkeypatch.setattr(forward_model, "forward_model", model)
+    profile = pressure_profile.IntegratedBernsteinProfile(
+        axis_pressure=1000, gradient_logits=(1, 2, 3)
+    )
+    before = [boundary.model_dump_json() for boundary in equivalent_boundaries]
+    results = []
+    for boundary in equivalent_boundaries:
+        if isinstance(
+            problem,
+            (
+                problems.MaximumBetaQIStellarator,
+                problems.SimpleToBuildFiniteBetaQIStellarator,
+            ),
+        ):
+            candidate = problems.Design(boundary=boundary, pressure=profile)
+            results.append(problem.evaluate(candidate))
+            assert candidate.boundary is boundary
+            assert candidate.pressure is profile
+        elif isinstance(problem, problems.MHDStableQIStellarator):
+            results.append(problem.evaluate([boundary]))
+        else:
+            results.append(problem.evaluate(boundary))
+    assert results[0] == results[1]
+    expected = equivalent_boundaries[0]
+    expected_mhd = ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(
+        problems.Design(boundary=expected, pressure=profile)
+    )
+    assert model.call_count == 2
+    for call in model.call_args_list:
+        actual = call.args[0] if call.args else call.kwargs["boundary"]
+        np.testing.assert_array_equal(actual.r_cos, expected.r_cos)
+        np.testing.assert_array_equal(actual.z_sin, expected.z_sin)
+        if "ideal_mhd_parameters" in call.kwargs:
+            assert call.kwargs["ideal_mhd_parameters"] == expected_mhd
+    assert [boundary.model_dump_json() for boundary in equivalent_boundaries] == before
+
+
+@pytest.mark.parametrize(
+    "score",
+    [
+        mhd_stable_qi_scoring.score_boundaries_performance,
+        mhd_stable_qi_scoring.score_boundaries_diversity,
+    ],
+)
+def test_scoring_helpers_standardize_boundaries(
+    monkeypatch, equivalent_boundaries, score
+) -> None:
+    model = mock.Mock(return_value=(_get_test_metrics(), None))
+    monkeypatch.setattr(forward_model, "forward_model", model)
+    results = [score([boundary], "tight") for boundary in equivalent_boundaries]
+    assert results[0] == results[1]
+    assert model.call_count == 2
+    for call in model.call_args_list:
+        actual = call.kwargs["boundary"]
+        np.testing.assert_array_equal(actual.r_cos, equivalent_boundaries[0].r_cos)
+        np.testing.assert_array_equal(actual.z_sin, equivalent_boundaries[0].z_sin)
+
+
+def test_forward_model_preserves_boundary_coordinates(
+    monkeypatch, equivalent_boundaries
+) -> None:
+    solve = mock.Mock()
+    monkeypatch.setattr(vmec_utils, "run_vmec", solve)
+    monkeypatch.setattr(
+        forward_model,
+        "metrics_from_equilibrium",
+        mock.Mock(return_value=_get_test_metrics()),
+    )
+    for boundary in equivalent_boundaries:
+        forward_model.forward_model(boundary)
+        assert solve.call_args.kwargs["boundary"] is boundary

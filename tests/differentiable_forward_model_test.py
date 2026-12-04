@@ -136,3 +136,52 @@ def test_all_alm_objectives_and_constraints_are_differentiable():
         assert_directional_derivative(
             evaluate, steps=(2e-5, 1e-5), rtol=2e-3, atol=3e-5
         )
+
+
+def test_differentiable_model_preserves_boundary_coordinates() -> None:
+    reference, settings = case()
+    settings.qi_settings = None
+    settings.boozer_preset_settings = None
+    boundary = reference.boundary
+    sign = np.where(boundary.toroidal_modes % 2, -1, 1)
+    shifted = reference.model_copy(
+        update={
+            "boundary": boundary.model_copy(
+                update={"r_cos": boundary.r_cos * sign, "z_sin": boundary.z_sin * sign}
+            )
+        }
+    )
+    with vmecpp.enable_x64(True):
+        model = jax.jit(
+            differentiable_forward_model.make_forward_model(reference, settings)
+        )
+        for design in (reference, shifted):
+            _, wout = model(design)
+            # VMEC's second Fourier mode is m=0, n=1.
+            np.testing.assert_allclose(
+                wout["rmnc"][1, -1],
+                design.boundary.r_cos[0, boundary.max_toroidal_mode + 1],
+                rtol=0,
+                atol=8 * np.finfo(float).eps,
+            )
+
+
+def test_compression_end_to_end_gradient() -> None:
+    reference, settings = case()
+    settings.qi_settings = None
+    settings.boozer_preset_settings = None
+    with vmecpp.enable_x64(True):
+        model = differentiable_forward_model.make_forward_model(reference, settings)
+        r_cos = jnp.asarray(reference.boundary.r_cos)
+
+        def metric(t: jax.Array) -> jax.Array:
+            boundary = reference.boundary.model_copy(
+                update={"r_cos": r_cos.at[1, 1].add(0.06 * t)}
+            )
+            metrics, _ = model(reference.model_copy(update={"boundary": boundary}))
+            compression = metrics.flux_compression_in_regions_of_bad_curvature
+            assert compression is not None
+            return jnp.asarray(compression)
+
+        # Smaller differences amplify VMEC convergence noise on the long flux tube.
+        assert_directional_derivative(metric, steps=(1e-4, 5e-5))

@@ -58,6 +58,9 @@ def _compute_metrics(
     settings = forward_model.ConstellarationSettings.default_high_fidelity()
     out: list[forward_model.ConstellarationMetrics] = []
     for boundary in boundaries:
+        boundary = surface_rz_fourier.to_standard_orientation(
+            boundary, canonicalize_toroidal_origin=True
+        )
         metrics, _ = forward_model.forward_model(boundary=boundary, settings=settings)
         out.append(metrics)
     return out
@@ -321,7 +324,8 @@ def score_boundaries_performance(
         tightness_level: One of ``"tight"``, ``"medium"``, ``"loose"``.
         metrics: Optional pre-computed forward-model metrics aligned with
             ``boundaries``. Useful for repeated scoring without re-running
-            VMEC. If omitted, the forward model is invoked.
+            VMEC. These must use the benchmark's standard boundary orientation.
+            If omitted, boundaries are standardized before running the forward model.
 
     Returns:
         Hypervolume score (a non-negative float).
@@ -382,7 +386,8 @@ def score_boundaries_diversity(
         boundaries: Submitted plasma boundaries.
         tightness_level: One of ``"tight"``, ``"medium"``, ``"loose"``.
         metrics: Optional pre-computed forward-model metrics aligned with
-            ``boundaries``.
+            ``boundaries``, using the benchmark's standard boundary orientation.
+            If omitted, boundaries are standardized before running the forward model.
         inclusion_hiv_fraction: HIV-fraction-of-L0 cutoff for Pareto-level
             inclusion. SoW default 0.9.
         ar_min, ar_max, n_bins, max_per_bin, n_poloidal_points,

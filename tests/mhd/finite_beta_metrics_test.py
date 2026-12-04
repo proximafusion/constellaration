@@ -7,7 +7,7 @@ import pytest
 import vmecpp
 from scipy.special import logsumexp
 
-from constellaration import forward_model, initial_guess
+from constellaration import forward_model, initial_guess, problems
 from constellaration.geometry import surface_utils
 from constellaration.mhd import (
     ideal_mhd_parameters,
@@ -275,3 +275,54 @@ def test_flux_compression_gradient():
 
         # At low iota, long field lines amplify changes in toroidal angle.
         assert_directional_derivative(metric, steps=(2e-5, 1e-5))
+
+
+def test_evaluator_flux_compression_is_invariant_to_half_period_shift(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boundary = initial_guess.generate_nae(
+        aspect_ratio=10,
+        max_elongation=5,
+        rotational_transform=0.75,
+        mirror_ratio=0.25,
+        n_field_periods=3,
+        max_poloidal_mode=1,
+        max_toroidal_mode=1,
+    )
+    sign = np.where(boundary.toroidal_modes % 2, -1, 1)
+    shifted = boundary.model_copy(
+        update=dict(r_cos=boundary.r_cos * sign, z_sin=boundary.z_sin * sign)
+    )
+    settings = forward_model.ConstellarationSettings(
+        qi_settings=None, boozer_preset_settings=None
+    )
+    monkeypatch.setattr(
+        forward_model.ConstellarationSettings,
+        "default_high_fidelity_skip_qi",
+        staticmethod(lambda: settings),
+    )
+    results = []
+    model = forward_model.forward_model
+
+    def record_metrics(boundary, settings):
+        result = model(boundary, settings=settings)
+        results.append(result)
+        return result
+
+    monkeypatch.setattr(forward_model, "forward_model", record_metrics)
+    problem = problems.GeometricalProblem()
+    assert problem.evaluate(boundary) == problem.evaluate(shifted)
+    (original_metrics, original_equilibrium), (
+        shifted_metrics,
+        shifted_equilibrium,
+    ) = results
+    assert original_metrics.flux_compression_in_regions_of_bad_curvature is not None
+    assert shifted_metrics.flux_compression_in_regions_of_bad_curvature is not None
+    np.testing.assert_allclose(
+        original_metrics.flux_compression_in_regions_of_bad_curvature,
+        shifted_metrics.flux_compression_in_regions_of_bad_curvature,
+        rtol=0,
+        atol=8 * np.finfo(float).eps,
+    )
+    np.testing.assert_array_equal(original_equilibrium.rmnc, shifted_equilibrium.rmnc)
+    np.testing.assert_array_equal(original_equilibrium.zmns, shifted_equilibrium.zmns)

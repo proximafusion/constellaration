@@ -25,7 +25,9 @@ def make_forward_model(
 
     Use float64 and pass designs with the same mode layout, field periods and
     pressure-profile degree as the reference. Non-converged VMEC solves raise;
-    undefined metrics are not converted to artificial penalties.
+    undefined metrics are not converted to artificial penalties. Boundary
+    coordinates are preserved throughout optimization. Use the problem's
+    `evaluate` method for scores with the benchmark's orientation convention.
     """
     boundary = reference.boundary
     resolution = settings.vmec_settings

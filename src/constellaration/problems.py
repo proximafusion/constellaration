@@ -62,8 +62,11 @@ class SingleObjectiveProblem(_Problem):
         self, boundary: surface_rz_fourier.SurfaceRZFourier
     ) -> EvaluationSingleObjective:
         """Evaluate a single boundary and return objective, feasibility,
-        and normalized score.
+        and normalized score, using the benchmark's standard orientation.
         """
+        boundary = surface_rz_fourier.to_standard_orientation(
+            boundary, canonicalize_toroidal_origin=True
+        )
         if self._does_it_require_qi:
             settings = forward_model.ConstellarationSettings.default_high_fidelity()
         else:
@@ -410,8 +413,16 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
         return settings.model_copy(update=update)
 
     def evaluate(self, design: Design) -> EvaluationSingleObjective:
+        """Score a design using the benchmark's standard boundary orientation."""
         if design.pressure is None:
             raise ValueError("finite-beta problems require a design with pressure")
+        design = design.model_copy(
+            update={
+                "boundary": surface_rz_fourier.to_standard_orientation(
+                    design.boundary, canonicalize_toroidal_origin=True
+                )
+            }
+        )
         metrics, _ = forward_model.forward_model(
             design.boundary,
             ideal_mhd_parameters=ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(
@@ -680,8 +691,12 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
     def evaluate(
         self, boundaries: list[surface_rz_fourier.SurfaceRZFourier]
     ) -> EvaluationMultiObjective:
+        """Score boundaries using the benchmark's standard orientation."""
         metrics: list[forward_model.ConstellarationMetrics] = []
         for boundary in boundaries:
+            boundary = surface_rz_fourier.to_standard_orientation(
+                boundary, canonicalize_toroidal_origin=True
+            )
             setting = forward_model.ConstellarationSettings.default_high_fidelity()
             m, _ = forward_model.forward_model(
                 boundary=boundary,

@@ -112,7 +112,10 @@ def forward_model(
     ideal_mhd_parameters: ideal_mhd_parameters_module.IdealMHDParameters | None = None,
     settings: ConstellarationSettings | None = None,
 ) -> tuple[ConstellarationMetrics, vmec_utils.VmecppWOut]:
-    """Runs the forward model.
+    """Runs the forward model in the supplied boundary coordinates.
+
+    For benchmark scores, use the problem's `evaluate` method, which also
+    standardizes the boundary orientation before computing metrics.
 
     Args:
         boundary: the boundary surface of the plasma.

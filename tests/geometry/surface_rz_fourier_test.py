@@ -1,5 +1,8 @@
 import dataclasses
+import functools
 
+import jax
+import jax.numpy as jnp
 import jaxtyping as jt
 import numpy as np
 import pytest
@@ -1184,6 +1187,118 @@ def test_to_standard_orientation_torus_internal_cw() -> None:
     theta_phi_std[:, :, 0] = -theta_phi_std[:, :, 0] + np.pi
     points_std = surface_rz_fourier.evaluate_points_xyz(surface_std, theta_phi_std)
     np.testing.assert_allclose(points, points_std, atol=1e-12)
+
+
+@pytest.mark.parametrize("shift_phi", [False, True])
+@pytest.mark.parametrize("shift_theta", [False, True])
+@pytest.mark.parametrize("reverse_theta", [False, True])
+def test_standard_orientation_removes_coordinate_relabeling(
+    two_mode_surface: surface_rz_fourier.SurfaceRZFourier,
+    shift_phi: bool,
+    shift_theta: bool,
+    reverse_theta: bool,
+) -> None:
+    surface = two_mode_surface
+    r_cos, z_sin = surface.r_cos.copy(), surface.z_sin.copy()
+    if reverse_theta:
+        r_cos[1:] = r_cos[1:, ::-1]
+        z_sin[1:] = -z_sin[1:, ::-1]
+    sign = np.where(
+        (shift_phi * surface.toroidal_modes + shift_theta * surface.poloidal_modes) % 2,
+        -1,
+        1,
+    )
+    relabeled = surface.model_copy(update=dict(r_cos=r_cos * sign, z_sin=z_sin * sign))
+    canonicalize = jax.jit(
+        functools.partial(
+            surface_rz_fourier.to_standard_orientation,
+            canonicalize_toroidal_origin=True,
+        )
+    )
+    expected = canonicalize(surface)
+    actual = canonicalize(relabeled)
+    twice = canonicalize(actual)
+    for name in ("r_cos", "z_sin"):
+        np.testing.assert_array_equal(getattr(actual, name), getattr(expected, name))
+        np.testing.assert_array_equal(getattr(twice, name), getattr(expected, name))
+
+    theta_phi = np.random.default_rng(42).uniform(-np.pi, np.pi, (17, 2))
+    original_angles = theta_phi.copy()
+    original_angles[:, 0] *= -1 if reverse_theta else 1
+    original_angles[:, 0] += np.pi * shift_theta
+    original_angles[:, 1] += np.pi / surface.n_field_periods * shift_phi
+    np.testing.assert_allclose(
+        surface_rz_fourier.evaluate_points_rz(relabeled, theta_phi),
+        surface_rz_fourier.evaluate_points_rz(surface, original_angles),
+        rtol=0,
+        atol=16 * np.finfo(float).eps,
+    )
+
+
+@pytest.mark.parametrize("odd_mode_amplitude", [0.0, 0.125])
+def test_standard_orientation_toroidal_ties(odd_mode_amplitude: float) -> None:
+    surface = surface_rz_fourier.SurfaceRZFourier(
+        r_cos=np.array([[0, 2, odd_mode_amplitude], [0, 0.5, 0]]),
+        z_sin=np.array([[0, 0, -odd_mode_amplitude], [0, 0.25, 0]]),
+    )
+    shifted = surface.model_copy(
+        update=dict(
+            r_cos=surface.r_cos * np.array([-1, 1, -1]),
+            z_sin=surface.z_sin * np.array([-1, 1, -1]),
+        )
+    )
+    for candidate in (surface, shifted):
+        actual = surface_rz_fourier.to_standard_orientation(
+            candidate, canonicalize_toroidal_origin=True
+        )
+        np.testing.assert_array_equal(actual.r_cos, surface.r_cos)
+        np.testing.assert_array_equal(actual.z_sin, surface.z_sin)
+
+
+@pytest.mark.parametrize("shift_phi", [False, True])
+def test_standard_orientation_gradient(
+    two_mode_surface: surface_rz_fourier.SurfaceRZFourier, shift_phi: bool
+) -> None:
+    surface = two_mode_surface
+    sign = np.where(shift_phi & (surface.toroidal_modes % 2 != 0), -1, 1)
+    surface = surface.model_copy(
+        update=dict(r_cos=surface.r_cos * sign, z_sin=surface.z_sin * sign)
+    )
+    direction = surface.model_copy(
+        update=dict(r_cos=0.1 * surface.r_cos, z_sin=-0.2 * surface.z_sin)
+    )
+    canonicalize = jax.jit(
+        functools.partial(
+            surface_rz_fourier.to_standard_orientation,
+            canonicalize_toroidal_origin=True,
+        )
+    )
+    _, tangent = jax.jvp(canonicalize, (surface,), (direction,))
+    assert jnp.linalg.norm(tangent.r_cos) > 0
+    for step in (1e-4, 5e-5):
+        plus = canonicalize(
+            surface.model_copy(
+                update=dict(
+                    r_cos=surface.r_cos + step * direction.r_cos,
+                    z_sin=surface.z_sin + step * direction.z_sin,
+                )
+            )
+        )
+        minus = canonicalize(
+            surface.model_copy(
+                update=dict(
+                    r_cos=surface.r_cos - step * direction.r_cos,
+                    z_sin=surface.z_sin - step * direction.z_sin,
+                )
+            )
+        )
+        for name in ("r_cos", "z_sin"):
+            np.testing.assert_allclose(
+                getattr(tangent, name),
+                (getattr(plus, name) - getattr(minus, name)) / (2 * step),
+                rtol=1e-9,
+                atol=1e-12,
+            )
 
 
 # ---------- scale_to_aspect_ratio tests ----------
