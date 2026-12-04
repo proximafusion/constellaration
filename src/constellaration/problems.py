@@ -348,7 +348,7 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
 
     def _finite_beta_constraints(self, metrics, xp):
         legacy = self._normalized_qi_constraints(metrics, xp)
-        mercier = -metrics.minimum_normalized_mercier_criterion / 1e-3
+        mercier = -metrics.minimum_normalized_mercier_criterion
         gamma = metrics.mean_nemov_gamma_c
         if gamma is None:
             raise ValueError("Finite-beta QI problems require Nemov Gamma_c")
