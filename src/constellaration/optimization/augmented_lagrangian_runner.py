@@ -28,6 +28,11 @@ NAN_TO_HIGH_VALUE = 10.0
 
 _ObjectiveConstraints = tuple[jax.Array, jax.Array]
 _Evaluation = tuple[_ObjectiveConstraints, forward_model.ConstellarationMetrics | None]
+_Evaluate = Callable[[jax.Array], _Evaluation]
+_Subproblem = Callable[
+    [jax.Array, al.AugmentedLagrangianState],
+    tuple[tuple[jax.Array, _ObjectiveConstraints], jax.Array],
+]
 
 
 def _unravel_design(
@@ -275,54 +280,10 @@ def _run(
     x0 = jnp.array(initial_guess) / scale
 
     subproblem = None
-    evaluate: Callable[[jax.Array], _Evaluation]
     if use_lbfgsb:
-        forward_settings = settings.forward_model_settings
-        if isinstance(problem, problems._FiniteBetaQIStellarator):
-            forward_settings = problem._with_required_metrics(forward_settings)
-        if not isinstance(
-            problem,
-            (
-                problems.GeometricalProblem,
-                problems.SimpleToBuildQIStellarator,
-                problems.MHDStableQIStellarator,
-            ),
-        ):
-            raise ValueError("Problem not supported")
-        if problem._does_it_require_qi and (
-            forward_settings.qi_settings is None
-            or forward_settings.boozer_preset_settings is None
-        ):
-            raise ValueError("This problem requires QI and Boozer settings")
-        if isinstance(problem, problems.MHDStableQIStellarator) and (
-            forward_settings.turbulent_settings is None
-        ):
-            raise ValueError("MHD-stable AL requires flux compression settings")
-        model = differentiable_forward_model.make_forward_model(
-            unravel_and_unmask_fn(x0 * scale), forward_settings
+        evaluate, subproblem = _make_lbfgsb_evaluators(
+            problem, settings.forward_model_settings, unravel_and_unmask_fn, x0, scale
         )
-
-        def evaluate_jax(x):
-            design = unravel_and_unmask_fn(x * scale, validate=False)
-            metrics, _ = model(design)
-            objective, constraints = problem.alm_objective_constraints(metrics)
-            return (jnp.asarray(objective), constraints), metrics
-
-        evaluate_jax = jax.jit(evaluate_jax)
-
-        def augmented_value(x, state):
-            (objective, constraints), _ = evaluate_jax(x)
-            value = al.augmented_lagrangian_function(objective, constraints, state)
-            return value, (objective, constraints)
-
-        subproblem = jax.jit(jax.value_and_grad(augmented_value, has_aux=True))
-
-        def evaluate_differentiable(x):
-            result, metrics = evaluate_jax(x)
-            _require_finite(*result)
-            return result, metrics
-
-        evaluate = evaluate_differentiable
     else:
         evaluate = functools.partial(
             objective_constraints,
@@ -382,6 +343,65 @@ def _run(
         assert metrics is not None
         metrics = metrics.to_reporting_metrics()
     return unravel_and_unmask_fn(state.x * scale), metrics
+
+
+def _make_lbfgsb_evaluators(
+    problem: problems.SingleObjectiveProblem | problems.MHDStableQIStellarator,
+    settings: forward_model.ConstellarationSettings,
+    unravel: Callable[..., problems.Design],
+    x0: jax.Array,
+    scale: jax.Array,
+) -> tuple[_Evaluate, _Subproblem]:
+    if isinstance(problem, problems._FiniteBetaQIStellarator):
+        settings = problem._with_required_metrics(settings)
+    if not isinstance(
+        problem,
+        (
+            problems.GeometricalProblem,
+            problems.SimpleToBuildQIStellarator,
+            problems.MHDStableQIStellarator,
+        ),
+    ):
+        raise ValueError("Problem not supported")
+    if problem._does_it_require_qi and (
+        settings.qi_settings is None or settings.boozer_preset_settings is None
+    ):
+        raise ValueError("This problem requires QI and Boozer settings")
+    if (
+        isinstance(problem, problems.MHDStableQIStellarator)
+        and settings.turbulent_settings is None
+    ):
+        raise ValueError("MHD-stable AL requires flux compression settings")
+    model = differentiable_forward_model.make_forward_model(
+        unravel(x0 * scale), settings
+    )
+
+    @jax.jit
+    def evaluate(x: jax.Array) -> _Evaluation:
+        design = unravel(x * scale, validate=False)
+        metrics, _ = model(design)
+        objective, constraints = problem.alm_objective_constraints(metrics)
+        return (jnp.asarray(objective), constraints), metrics
+
+    augmented_value = functools.partial(_augmented_value, evaluate=evaluate)
+    subproblem = jax.jit(jax.value_and_grad(augmented_value, has_aux=True))
+    return functools.partial(_evaluate_checked, evaluate=evaluate), subproblem
+
+
+def _augmented_value(
+    x: jax.Array,
+    state: al.AugmentedLagrangianState,
+    *,
+    evaluate: _Evaluate,
+) -> tuple[jax.Array, _ObjectiveConstraints]:
+    residuals, _ = evaluate(x)
+    return al.augmented_lagrangian_function(*residuals, state), residuals
+
+
+def _evaluate_checked(x: jax.Array, *, evaluate: _Evaluate) -> _Evaluation:
+    residuals, metrics = evaluate(x)
+    _require_finite(*residuals)
+    return residuals, metrics
 
 
 def _nevergrad_step(state, oracle_settings, budget, evaluate):
@@ -465,7 +485,11 @@ def _require_finite(*values):
         )
 
 
-def _lbfgsb_step(state, settings, subproblem):
+def _lbfgsb_step(
+    state: al.AugmentedLagrangianState,
+    settings: optimization_settings.LBFGSBSettings,
+    subproblem: _Subproblem,
+) -> tuple[jax.Array, int]:
     def value_and_gradient(x):
         (value, (objective, constraints)), gradient = subproblem(jnp.asarray(x), state)
         _require_finite(value, gradient, objective, constraints)
