@@ -81,8 +81,13 @@ def make_forward_model(
         pressure, flux = ideal_mhd_parameters_utils.design_pressure_and_flux(design)
         wout = solve(boundary, pressure, flux)
         equilibrium = vmec_utils.VmecppWOut.model_construct(**{**static, **wout})
+        spectrum = (
+            None
+            if transform is None
+            else transform(forward_model._boozer_fields(equilibrium))[0]
+        )
         return forward_model._metrics_from_equilibrium(
-            equilibrium, settings, transform, gamma
+            equilibrium, settings, spectrum, gamma
         )
 
     return model

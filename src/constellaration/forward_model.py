@@ -9,8 +9,36 @@ from constellaration.mhd import ideal_mhd_parameters as ideal_mhd_parameters_mod
 from constellaration.mhd import magnetics_utils, turbulent_transport
 from constellaration.mhd import vmec_settings as vmec_settings_module
 from constellaration.mhd import vmec_utils
-from constellaration.omnigeneity import gamma_c, qi
+from constellaration.omnigeneity import gamma_c, qi, qi_distance
 from constellaration.utils import pytree
+
+_BENCHMARK_QI_DISTANCE_SEEDS = ((0.0, 2e-2),)
+_BENCHMARK_QI_DISTANCE_PROFILE_MODES = 12
+BENCHMARK_QI_DISTANCE_SETTINGS = qi_distance.QIDistanceEvaluationSettings(
+    solve=qi_distance.QIDistanceSettings(
+        n_alpha=16,
+        n_eta=32,
+        max_residual_evaluations=1000,
+        solver="slsqp",
+        jacobian_penalty="constraint",
+    ),
+    parameterization="dudt",
+    seed_d_modes=tuple(
+        seed + (0.0,) * (_BENCHMARK_QI_DISTANCE_PROFILE_MODES - len(seed))
+        for seed in _BENCHMARK_QI_DISTANCE_SEEDS
+    ),
+    seed_s_modes_shape=(3, 11),
+    dudt_midpoint_seeds=_BENCHMARK_QI_DISTANCE_SEEDS,
+    dudt_well_modes=_BENCHMARK_QI_DISTANCE_PROFILE_MODES,
+    maximum_plane="period_start",
+)
+"""The Dudt QI distance whose edge values were correlated with NEO's epsilon effective
+on 200 dataset equilibria: 3 x 11 midpoint modes, 12 well-spline increments and the
+field scale, fitted on a 16 x 32 grid with sampled Jacobian constraints. One SLSQP
+fit from one seed with the maximum at the start of the field period, where
+ConStellaration boundaries place it. On those 200 equilibria, this seed came within
+0.1% of the best of eight seeds in 196 and within 1% in all, and only 2 fitted better
+with the maximum half a period later."""
 
 
 @pytree.register_pydantic_data
@@ -43,6 +71,16 @@ class ConstellarationMetrics(pydantic.BaseModel):
     beta_peaking_factor: float | None = None
 
     qi: float | None = None
+    qi_landreman: float | None = None
+    """The Landreman QI distance, summed over the Boozer surfaces as `qi` is."""
+    qi_dudt: float | None = None
+    """The Dudt QI distance, summed over the Boozer surfaces as `qi` is."""
+    qi_distance_evaluations: list[qi_distance.QIDistanceEvaluation] | None = None
+    """The QI distance fit on each Boozer surface: the minimizing target field, its
+    convergence diagnostics and every seed run. Set whenever the QI distance is
+    enabled, including where a fit that did not converge or folded withholds
+    `qi_landreman` or `qi_dudt`."""
+
     mean_nemov_gamma_c: float | None = None
 
     flux_compression_in_regions_of_bad_curvature: float | None = None
@@ -79,6 +117,18 @@ class ConstellarationSettings(pydantic.BaseModel):
         )
     )
     qi_settings: qi.QISettings | None = qi.QISettings()
+    qi_distance_settings: qi_distance.QIDistanceEvaluationSettings | None = (
+        pydantic.Field(
+            default=BENCHMARK_QI_DISTANCE_SETTINGS,
+            validation_alias=pydantic.AliasChoices(
+                "qi_distance_settings", "landreman_qi_settings"
+            ),
+        )
+    )
+    """The QI distance fit, `None` to skip it. The SciPy fit runs in
+    `metrics_from_equilibrium` on the Boozer spectrum prepared for `qi_settings`, so
+    it also needs `qi_settings` and `boozer_preset_settings`."""
+
     gamma_c_settings: gamma_c.GammaCSettings | None = None
     turbulent_settings: (
         turbulent_transport.IdealMHDTurbulentTransportMetricsSettings | None
@@ -157,16 +207,70 @@ def metrics_from_equilibrium(
     settings: ConstellarationSettings,
 ) -> ConstellarationMetrics:
     """Evaluate reporting metrics for an already solved equilibrium."""
-    transform = _prepare_boozer_transform(equilibrium, settings)
+    spectrum = qi_spectrum(equilibrium, settings)
     gamma = _prepare_gamma_c(equilibrium, settings)
-    metrics = _metrics_from_equilibrium(equilibrium, settings, transform, gamma)
-    return metrics.to_reporting_metrics()
+    metrics = _metrics_from_equilibrium(
+        equilibrium, settings, spectrum, gamma
+    ).to_reporting_metrics()
+    if settings.qi_distance_settings is None or spectrum is None:
+        return metrics
+    evaluations = qi_distance_evaluations(
+        spectrum, equilibrium.nfp, settings.qi_distance_settings
+    )
+    update: dict[str, object] = {"qi_distance_evaluations": evaluations}
+    if all(
+        evaluation.solution.converged and evaluation.solution.orientation_preserved
+        for evaluation in evaluations
+    ):
+        update[f"qi_{settings.qi_distance_settings.parameterization}"] = sum(
+            evaluation.solution.distance for evaluation in evaluations
+        )
+    return metrics.model_copy(update=update)
+
+
+def qi_spectrum(
+    equilibrium: vmec_utils.VmecppWOut, settings: ConstellarationSettings
+) -> boozer_module.BoozerSpectrum | None:
+    """The Boozer spectrum the QI metrics are taken of, `None` where QI is off."""
+    transform = _prepare_boozer_transform(equilibrium, settings)
+    return None if transform is None else transform(_boozer_fields(equilibrium))[0]
+
+
+def qi_distance_evaluations(
+    spectrum: boozer_module.BoozerSpectrum,
+    n_field_periods: int,
+    settings: qi_distance.QIDistanceEvaluationSettings,
+) -> list[qi_distance.QIDistanceEvaluation]:
+    """Fit the selected QI target family to each surface of the spectrum.
+
+    Args:
+        spectrum: The Boozer spectrum, with its iota on each surface.
+        n_field_periods: The configuration's number of field periods.
+        settings: The seeds and the solves.
+
+    Returns:
+        One evaluation per surface, minimized over the QI field's shape and extrema,
+        with its convergence record.
+    """
+    return [
+        qi_distance.evaluate_qi_distance(
+            qi_distance.BoozerSurfaceSpectrum(
+                xm_b=np.asarray(spectrum.xm_b),
+                xn_b=np.asarray(spectrum.xn_b),
+                bmnc_b=np.asarray(spectrum.bmnc_b[:, surface]),
+                iota=float(spectrum.iota[surface]),
+            ),
+            n_field_periods,
+            settings,
+        )
+        for surface in range(spectrum.bmnc_b.shape[1])
+    ]
 
 
 def _metrics_from_equilibrium(
     equilibrium: vmec_utils.VmecppWOut,
     settings: ConstellarationSettings,
-    transform,
+    spectrum: boozer_module.BoozerSpectrum | None,
     gamma,
 ) -> ConstellarationMetrics:
     """Shared metric evaluation for concrete and traced VMEC outputs."""
@@ -217,9 +321,8 @@ def _metrics_from_equilibrium(
 
     # QI only needs the magnetic spectrum on the selected half-grid surfaces.
     qi_residuals = None
-    if transform is not None:
+    if spectrum is not None:
         assert settings.qi_settings is not None
-        spectrum, _ = transform(_boozer_fields(equilibrium))
         qi_residuals = qi.quasi_isodynamicity_residual(
             spectrum,
             equilibrium.nfp,

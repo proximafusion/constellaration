@@ -256,7 +256,7 @@ def test_evaluators_standardize_equivalent_boundaries(
             beta_peaking_factor=3.0,
         )
     )
-    model = mock.Mock(return_value=(metrics, None))
+    model = mock.Mock(return_value=metrics)
     monkeypatch.setattr(forward_model, "forward_model", model)
     profile = pressure_profile.IntegratedBernsteinProfile(
         axis_pressure=1000, gradient_logits=(1, 2, 3)
@@ -304,7 +304,7 @@ def test_evaluators_standardize_equivalent_boundaries(
 def test_scoring_helpers_standardize_boundaries(
     monkeypatch, equivalent_boundaries, score
 ) -> None:
-    model = mock.Mock(return_value=(_get_test_metrics(), None))
+    model = mock.Mock(return_value=_get_test_metrics())
     monkeypatch.setattr(forward_model, "forward_model", model)
     results = [score([boundary], "tight") for boundary in equivalent_boundaries]
     assert results[0] == results[1]
