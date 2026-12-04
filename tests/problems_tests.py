@@ -121,11 +121,11 @@ def test_mercier_residuals_are_derived_from_profile(metrics, problem_type):
     problem = problem_type()
     _, alm_residuals = problem.alm_objective_constraints(metrics)
     reporting_residuals = problem._normalized_constraint_violations(metrics)
-    assert alm_residuals[5] == pytest.approx(-0.01)
+    assert alm_residuals[5] == pytest.approx(-0.01 * 0.5**1.5)
     assert reporting_residuals[5] == pytest.approx(-0.01)
 
     metrics = metrics.model_copy(update={"normalized_mercier_profile": (-0.08, 0.08)})
-    _, sampled = problem.alm_objective_constraints(metrics, use_mercier_profile=True)
+    _, sampled = problem.alm_objective_constraints(metrics)
     floor = problem.mercier_softmin_temperature * np.log(2)
     weights = (np.arange(1, 3) / 3) ** 1.5
     np.testing.assert_allclose(
@@ -137,8 +137,23 @@ def test_mercier_residuals_are_derived_from_profile(metrics, problem_type):
     problem = problem_type(mercier_softmin_temperature=0.01)
     marginal = metrics.model_copy(update={"normalized_mercier_profile": (0.005, 0.005)})
     assert not problem.is_feasible(marginal)
-    _, sampled = problem.alm_objective_constraints(marginal, use_mercier_profile=True)
+    _, sampled = problem.alm_objective_constraints(marginal)
     assert np.all(sampled[5:7] > 0)
+
+    # On a 21-point full grid, omit s=0.05 but keep s=0.1.
+    masked = metrics.model_copy(
+        update={"normalized_mercier_profile": (np.nan,) + (0.03,) * 18}
+    )
+    assert problem.is_feasible(masked)
+    _, sampled = problem.alm_objective_constraints(masked)
+    assert sampled.size == problem.n_alm_constraints(21) == problem.n_constraints + 17
+    floor = problem.mercier_softmin_temperature * np.log(18)
+    np.testing.assert_allclose(sampled[5], (floor - 0.03) * 0.1**1.5, rtol=2e-6)
+    assert not problem.is_feasible(
+        masked.model_copy(
+            update={"normalized_mercier_profile": (np.nan, -0.01) + (0.03,) * 17}
+        )
+    )
 
 
 @pytest.mark.parametrize(
