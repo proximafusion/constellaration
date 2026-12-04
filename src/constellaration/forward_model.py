@@ -36,7 +36,9 @@ class ConstellarationMetrics(pydantic.BaseModel):
     minimum_normalized_magnetic_gradient_scale_length: float
     """Normalized edge gradient-length minimum estimated with Newton refinement."""
 
-    minimum_normalized_mercier_criterion: float | None = None
+    normalized_mercier_profile: tuple[float, ...] | None = None
+    """Normalized Mercier values at every interior VMEC full-grid sample."""
+
     volume_averaged_beta: float | None = None
     beta_peaking_factor: float | None = None
 
@@ -46,16 +48,23 @@ class ConstellarationMetrics(pydantic.BaseModel):
     flux_compression_in_regions_of_bad_curvature: float | None = None
 
     def to_reporting_metrics(self) -> "ConstellarationMetrics":
-        """Materialize concrete JAX scalars and validate the reporting model."""
+        """Materialize concrete JAX values and validate the reporting model."""
+        values = dict(self)
+        profile = values.pop("normalized_mercier_profile")
         return ConstellarationMetrics.model_validate(
-            {name: None if value is None else float(value) for name, value in self}
+            dict(
+                {
+                    name: None if value is None else float(value)
+                    for name, value in values.items()
+                },
+                normalized_mercier_profile=None
+                if profile is None
+                else np.asarray(profile).tolist(),
+            )
         )
 
 
 class ConstellarationSettings(pydantic.BaseModel):
-    mercier_softmin_temperature: float = pydantic.Field(
-        default=1e-3, gt=0, allow_inf_nan=False
-    )
     vmec_preset_settings: vmec_settings_module.VmecPresetSettings = (
         vmec_settings_module.VmecPresetSettings(
             fidelity="low_fidelity",
@@ -222,8 +231,8 @@ def _metrics_from_equilibrium(
         flux_compression_in_regions_of_bad_curvature = None
 
     metrics = ConstellarationMetrics.model_construct(
-        minimum_normalized_mercier_criterion=magnetics_utils.minimum_normalized_mercier_criterion(
-            equilibrium, settings.mercier_softmin_temperature
+        normalized_mercier_profile=magnetics_utils.normalized_mercier_profile(
+            equilibrium
         ),
         volume_averaged_beta=equilibrium.betatotal,
         beta_peaking_factor=magnetics_utils.beta_peaking_factor(equilibrium),

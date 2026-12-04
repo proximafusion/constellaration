@@ -34,9 +34,17 @@ def minimum_normalized_mercier_criterion(
         The conservative soft minimum, or None if there are no interior samples
         and NaN if any normalized interior value is nonfinite.
     """
+    return mercier_soft_minimum(normalized_mercier_profile(equilibrium), temperature)
+
+
+def normalized_mercier_profile(equilibrium: vmec_utils.VmecppWOut) -> jax.Array:
+    """Return all interior full-grid samples of DMerc times edge flux squared."""
+    return jnp.asarray(equilibrium.DMerc)[1:-1] * equilibrium.phi[-1] ** 2
+
+
+def mercier_soft_minimum(values: jax.Array, temperature: float) -> jax.Array | None:
     if not np.isfinite(temperature) or temperature <= 0:
         raise ValueError("temperature must be finite and positive")
-    values = jnp.asarray(equilibrium.DMerc)[1:-1] * equilibrium.phi[-1] ** 2
     if not values.size:
         return None
     minimum = -temperature * logsumexp(-values / temperature)

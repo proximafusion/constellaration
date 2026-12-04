@@ -30,6 +30,8 @@ class VmecSettings(pydantic.BaseModel):
     """Corresponds to VMEC's 'nzeta'."""
     multigrid_steps: list[VmecMultiGridStep]
     time_step: float
+    force_balance_mercier: bool = False
+    """Use VMEC's lbsubs current recovery with a fixed m=1 gauge."""
 
     full_vacuum_field_update_every: int = 1
     """Interval for performing a full update of the free-boundary computation.
@@ -81,6 +83,8 @@ class VmecPresetSettings(pydantic.BaseModel):
     verbose: bool = False
     """Whether to print VMEC++'s output to stdout."""
 
+    force_balance_mercier: bool = False
+    """Use VMEC's lbsubs current recovery with a fixed m=1 gauge."""
     multithreaded: bool = False
     """Whether to run VMEC++ in multithreaded mode, in which case it will spawn as many
     threads as the number of logical CPU cores.
@@ -126,6 +130,7 @@ def create_vmec_settings_from_preset(
         raise ValueError(f"Unknown settings fidelity: {settings.fidelity}")
 
     vmec_settings.verbose = settings.verbose
+    vmec_settings.force_balance_mercier = settings.force_balance_mercier
 
     if settings.multithreaded:
         # this tells VMEC++ to use as many threads as there are logical CPU cores
