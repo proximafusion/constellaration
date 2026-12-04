@@ -203,7 +203,7 @@ def test_optimizer_iota_constraints(
         assert float(constraints[iota_idx]) == pytest.approx(expected, abs=1e-7)
 
         def evaluate_metrics(boundary, settings, ideal_mhd_parameters):  # noqa: ARG001
-            return metrics, None
+            return metrics
 
         monkeypatch.setattr(forward_model, "forward_model", evaluate_metrics)
         (_, constraints), _ = augmented_lagrangian_runner.objective_constraints(

@@ -70,7 +70,7 @@ def _finite_beta_objective_constraints(
     """Evaluate joint candidates using the problem's objective and constraints."""
     assert design.pressure is not None
     try:
-        metrics, _ = forward_model.forward_model(
+        metrics = forward_model.forward_model(
             boundary=design.boundary,
             ideal_mhd_parameters=ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(
                 design
@@ -129,7 +129,7 @@ def objective_constraints(
 
         metrics = None
         try:
-            metrics, _ = forward_model.forward_model(
+            metrics = forward_model.forward_model(
                 boundary=design.boundary,
                 ideal_mhd_parameters=ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(
                     design
@@ -384,7 +384,7 @@ def _make_lbfgsb_evaluators(
     @jax.jit
     def evaluate(x: jax.Array) -> _Evaluation:
         design = unravel(x * scale, validate=False)
-        metrics, _ = model(design)
+        metrics = model(design)
         objective, constraints = problem.alm_objective_constraints(metrics)
         return (jnp.asarray(objective), constraints), metrics
 

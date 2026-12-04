@@ -111,8 +111,12 @@ def forward_model(
     boundary: surface_rz_fourier.SurfaceRZFourier,
     ideal_mhd_parameters: ideal_mhd_parameters_module.IdealMHDParameters | None = None,
     settings: ConstellarationSettings | None = None,
-) -> tuple[ConstellarationMetrics, vmec_utils.VmecppWOut]:
-    """Runs the forward model.
+) -> ConstellarationMetrics:
+    """Solve the equilibrium and return only its metrics.
+
+    If you also need the equilibrium, call
+    ``vmec_utils.run_vmec(boundary, mhd_parameters, vmec_settings)`` and then
+    ``metrics_from_equilibrium(equilibrium, settings)``. This avoids solving twice.
 
     Args:
         boundary: the boundary surface of the plasma.
@@ -142,7 +146,7 @@ def forward_model(
         vmec_settings=vmec_settings,
     )
 
-    return metrics_from_equilibrium(equilibrium, settings), equilibrium
+    return metrics_from_equilibrium(equilibrium, settings)
 
 
 def metrics_from_equilibrium(
