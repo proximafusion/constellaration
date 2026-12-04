@@ -4,11 +4,7 @@ import numpy as np
 import vmecpp
 
 from constellaration import differentiable_forward_model, problems
-from constellaration.mhd import (
-    ideal_mhd_parameters_utils,
-    pressure_profile,
-    vmec_settings,
-)
+from constellaration.mhd import pressure_profile, vmec_settings
 from constellaration.omnigeneity import gamma_c
 from tests.equilibrium_reference_test import reference_inputs
 from tests.utils.vmec_utils_test import assert_directional_derivative
@@ -59,19 +55,11 @@ def case():
 
 def test_differentiable_metrics_expose_full_mercier_profile():
     reference, settings = case()
-    mhd = ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(reference)
     with vmecpp.enable_x64(True):
         model = jax.jit(
             differentiable_forward_model.make_forward_model(reference, settings)
         )
-        metrics, wout = model(reference)
-        assert wout["phi"].dtype == jnp.float64
-        np.testing.assert_allclose(
-            wout["phi"][-1], mhd.boundary_toroidal_flux, rtol=1e-12
-        )
-        s = (np.arange(wout["pres"].size - 1) + 0.5) / (wout["pres"].size - 1)
-        pressure = np.polynomial.polynomial.polyval(s, mhd.pressure.coefficients)
-        np.testing.assert_allclose(wout["pres"][1:], pressure, rtol=1e-12)
+        metrics = model(reference)
         profile = jnp.asarray(metrics.normalized_mercier_profile)
         assert profile.shape == (27,)
         assert profile.dtype == jnp.float64
@@ -120,7 +108,7 @@ def test_all_alm_objectives_and_constraints_are_differentiable():
                     "gradient_logits": (0.35 + 0.1 * t, -0.4),
                 }
             )
-            metrics, _ = model(
+            metrics = model(
                 problems.Design.model_construct(boundary=boundary, pressure=pressure)
             )
             values = [

@@ -223,7 +223,7 @@ def _forward_model(
 
         metrics = None
         try:
-            metrics, _ = forward_model.forward_model(
+            metrics = forward_model.forward_model(
                 boundary=boundary,
                 settings=settings,
             )

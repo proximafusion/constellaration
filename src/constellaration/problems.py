@@ -73,7 +73,7 @@ class SingleObjectiveProblem(_Problem):
             settings = (
                 forward_model.ConstellarationSettings.default_high_fidelity_skip_qi()
             )
-        metrics, _ = forward_model.forward_model(boundary, settings=settings)
+        metrics = forward_model.forward_model(boundary, settings=settings)
         score = 0.0
         if self.is_feasible(metrics):
             score = self._score(metrics)
@@ -423,7 +423,7 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
                 )
             }
         )
-        metrics, _ = forward_model.forward_model(
+        metrics = forward_model.forward_model(
             design.boundary,
             ideal_mhd_parameters=ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(
                 design
@@ -698,7 +698,7 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
                 boundary, canonicalize_toroidal_origin=True
             )
             setting = forward_model.ConstellarationSettings.default_high_fidelity()
-            m, _ = forward_model.forward_model(
+            m = forward_model.forward_model(
                 boundary=boundary,
                 settings=setting,
             )
