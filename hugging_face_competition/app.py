@@ -10,10 +10,12 @@ if SRC not in sys.path:
     sys.path.insert(0, SRC)
 
 # isort: on
-import json
 import logging
+import os
 import threading
-from typing import cast
+import time
+from functools import partial
+from typing import Callable, cast
 
 import gradio as gr
 import pandas as pd
@@ -21,39 +23,81 @@ from about import PROBLEM_TYPES, results_repo
 from datasets import load_dataset
 from datasets.data_files import EmptyDatasetError
 from datasets.exceptions import DatasetNotFoundError
-from evaluation import evaluate_problem
 from huggingface_hub import HfApi
 from leaderboard.display.formatting import make_results_link, make_user_link
 from leaderboard.display.leaderboard import ColumnFilter, Leaderboard, SelectColumns
 from leaderboard.display.theme import CSS, THEME, header_html
 from leaderboard.explore.tab import explore_tab
+from queue_hub import Hub, QueueBusy, guarded_commit, submissions_hub
+from queue_store import QUEUED
+from queue_views import (
+    evaluation_queue_frame,
+    my_submissions_frame,
+    submission_queue_frame,
+)
 from submit import submit_boundary
-from utils import read_submission_from_hub, write_results
+from worker import WORKER_ID, new_status, run_forever
 
 logger = logging.getLogger(__name__)
 
 
-def evaluate_boundary(filename):
-    print(filename)
-    local_path = read_submission_from_hub(filename)
-    with Path(local_path).open("r") as f:
-        raw = f.read()
-        data_dict = json.loads(raw)
-
-    try:
-        result = evaluate_problem(data_dict["problem_type"], local_path)
-    except Exception as e:
-        raise gr.Error(
-            f"Evaluation failed: {e}. No results written to results dataset."
-        )
-
-    write_results(data_dict, result)
-    return
-
-
-_admin_eval_lock = threading.Lock()
-
 DATASET_URL = "https://huggingface.co/datasets/proxima-fusion/constellaration"
+
+SNAPSHOT_TTL = 30.0
+# The cached submissions snapshot: "snapshot" -> (monotonic time, snapshot).
+SNAPSHOT_CACHE: dict[str, tuple[float, dict[str, dict]]] = {}
+
+
+def queue_snapshot(
+    cache: dict[str, tuple[float, dict[str, dict]]] = SNAPSHOT_CACHE,
+    make_hub: Callable[[], Hub] = submissions_hub,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, dict]:
+    """The submissions snapshot at head, cached for SNAPSHOT_TTL seconds."""
+    now = clock()
+    cached = cache.get("snapshot")
+    if cached is not None and now - cached[0] < SNAPSHOT_TTL:
+        return cached[1]
+    hub = make_hub()
+    snapshot = hub.read(hub.head())
+    cache["snapshot"] = (now, snapshot)
+    return snapshot
+
+
+def decide_requeue(
+    snapshot: dict[str, dict], filename: str
+) -> tuple[dict[str, dict], None]:
+    if filename not in snapshot:
+        raise gr.Error("No such submission.")
+    record = snapshot[filename]
+    updated = {
+        **record,
+        "status": QUEUED,
+        "evaluation": record["evaluation"] + 1,
+        "promoted_at": None,
+        "started_at": None,
+        "finished_at": None,
+        "error": None,
+        "worker_id": None,
+        "claim_id": None,
+    }
+    return {filename: updated}, None
+
+
+def requeue(
+    filename: str,
+    hub: Hub,
+    cache: dict[str, tuple[float, dict[str, dict]]] = SNAPSHOT_CACHE,
+) -> str:
+    """Put an existing submission back in the submission queue."""
+    try:
+        guarded_commit(
+            hub, partial(decide_requeue, filename=filename), f"Requeue {filename}"
+        )
+    except QueueBusy as e:
+        raise gr.Error("The queue is busy; please try again.") from e
+    cache.clear()
+    return f"Requeued {filename}"
 
 
 def admin_evaluate(filename, hf_token):
@@ -67,18 +111,36 @@ def admin_evaluate(filename, hf_token):
         o["name"] == "proxima-fusion" and o.get("roleInOrg") == "admin" for o in orgs
     ):
         raise gr.Error("Not authorized.")
-    read_submission_from_hub(filename)  # fail fast if the file does not exist
+    return requeue(filename, submissions_hub())
 
-    def run():
-        with _admin_eval_lock:
-            try:
-                evaluate_boundary(filename)
-                print(f"Admin evaluation finished: {filename}")
-            except Exception as e:
-                print(f"Admin evaluation failed for {filename}: {e}")
 
-    threading.Thread(target=run, daemon=True).start()
-    return f"Evaluation started for {filename}"
+def submit(
+    problem_type,
+    boundary_file,
+    profile: gr.OAuthProfile | None,
+    cache: dict[str, tuple[float, dict[str, dict]]] = SNAPSHOT_CACHE,
+) -> dict:
+    message = submit_boundary(problem_type, boundary_file, profile)
+    cache.clear()  # so My submissions shows the new record
+    return show_output_box(message)
+
+
+def my_submissions(profile: gr.OAuthProfile | None):
+    user = profile.username if profile is not None else None
+    return my_submissions_frame(queue_snapshot(), user)
+
+
+def disable_button() -> dict:
+    return gr.update(interactive=False)
+
+
+def enable_button() -> dict:
+    return gr.update(interactive=True)
+
+
+def queue_frames():
+    snapshot = queue_snapshot()
+    return evaluation_queue_frame(snapshot), submission_queue_frame(snapshot)
 
 
 LEADERBOARD_COLUMNS = [
@@ -230,6 +292,17 @@ def gradio_interface() -> gr.Blocks:
 
             explore_tab()
 
+            with gr.TabItem("⏳ Queue", elem_id="boundary-benchmark-tab-table"):
+                gr.Markdown("## Evaluation queue")
+                evaluation_queue = gr.Dataframe(interactive=False)
+                gr.Markdown("## Submission queue")
+                submission_queue = gr.Dataframe(interactive=False)
+                queue_refresh = gr.Button("Refresh")
+                queue_refresh.click(
+                    queue_frames, outputs=[evaluation_queue, submission_queue]
+                )
+                demo.load(queue_frames, outputs=[evaluation_queue, submission_queue])
+
             with gr.TabItem("✉️ Submit", elem_id="boundary-benchmark-tab-table"):
                 gr.Markdown(
                     """
@@ -245,30 +318,15 @@ def gradio_interface() -> gr.Blocks:
                 [`problems.py`](https://github.com/proximafusion/constellaration/blob/main/src/constellaration/problems.py).
                 """
                 )
-                filename = gr.State(value=None)
-                eval_state = gr.State(value=None)
-                user_state = gr.State(value=None)
-
-                # gr.LoginButton()
+                gr.LoginButton()
 
                 with gr.Row():
                     with gr.Column():
                         problem_type = gr.Dropdown(PROBLEM_TYPES, label="Problem Type")
-                        username_input = gr.Textbox(
-                            label="Username",
-                            placeholder="Enter your Hugging Face username",
-                            info="This will be displayed on the leaderboard.",
-                        )
                     with gr.Column():
                         boundary_file = gr.File(label="Design JSON file (.json)")
 
-                username_input.change(
-                    fn=lambda x: x if x.strip() else None,
-                    inputs=username_input,
-                    outputs=user_state,
-                )
-
-                submit_btn = gr.Button("Evaluate")
+                submit_btn = gr.Button("Submit")
                 message = gr.Textbox(label="Status", lines=1, visible=False)
                 # help message
                 gr.Markdown(
@@ -276,16 +334,16 @@ def gradio_interface() -> gr.Blocks:
                     "please start a discussion in the Community tab of this Space."
                 )
 
-                submit_btn.click(
-                    submit_boundary,
-                    inputs=[problem_type, boundary_file, user_state],
-                    outputs=[message, filename],
-                ).then(
-                    fn=show_output_box,
-                    inputs=[message],
-                    outputs=[message],
-                ).then(
-                    fn=evaluate_boundary, inputs=[filename], outputs=[eval_state]
+                gr.Markdown("## My submissions")
+                mine = gr.Dataframe(label="My submissions", interactive=False)
+                mine_refresh = gr.Button("Refresh")
+                mine_refresh.click(my_submissions, outputs=[mine])
+                demo.load(my_submissions, outputs=[mine])
+
+                submit_btn.click(disable_button, outputs=[submit_btn]).then(
+                    submit, inputs=[problem_type, boundary_file], outputs=[message]
+                ).then(enable_button, outputs=[submit_btn]).then(
+                    my_submissions, outputs=[mine]
                 )
 
                 admin_filename = gr.Textbox(visible=False)
@@ -302,5 +360,34 @@ def gradio_interface() -> gr.Blocks:
     return demo
 
 
+def runner_status_markdown(status: dict) -> str:
+    return (
+        "# ConStellaration evaluator\n\n"
+        f"- Last poll: {status['last_poll'] or '—'}\n"
+        f"- Evaluating: {status['current'] or '—'}\n"
+        f"- Last evaluated: {status['last_outcome'] or '—'}\n"
+    )
+
+
+def runner_interface(status: dict) -> gr.Blocks:
+    with gr.Blocks() as demo:
+        text = gr.Markdown(runner_status_markdown(status))
+        gr.Timer(10).tick(partial(runner_status_markdown, status), outputs=[text])
+    return demo
+
+
+def main() -> None:
+    if os.environ.get("CONSTELLARATION_ROLE") == "runner":
+        status = new_status()
+        threading.Thread(
+            target=run_forever,
+            args=(submissions_hub(), WORKER_ID, status),
+            daemon=True,
+        ).start()
+        runner_interface(status).launch(theme=THEME, css=CSS)
+    else:
+        gradio_interface().launch(theme=THEME, css=CSS)
+
+
 if __name__ == "__main__":
-    gradio_interface().launch(theme=THEME, css=CSS)
+    main()
