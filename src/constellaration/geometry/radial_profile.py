@@ -1,3 +1,4 @@
+import jax
 import jaxtyping as jt
 import numpy as np
 import pydantic
@@ -11,14 +12,14 @@ class InterpolatedRadialProfile(pydantic.BaseModel, arbitrary_types_allowed=True
 
     # Note: Avoid making these binary, they are usually small arrays and should be
     # parseable outside of Python, for example by Stardash.
-    rho: jt.Float[np.ndarray, " n_points"]
-    values: jt.Float[np.ndarray, " n_points"]
+    rho: jt.Float[np.ndarray | jax.Array, " n_points"]
+    values: jt.Float[np.ndarray | jax.Array, " n_points"]
 
     @pydantic.field_validator("rho", "values")
     @classmethod
     def _check_at_least_two_points(
-        cls, x: jt.Float[np.ndarray, " n_points"]
-    ) -> jt.Float[np.ndarray, " n_points"]:
+        cls, x: jt.Float[np.ndarray | jax.Array, " n_points"]
+    ) -> jt.Float[np.ndarray | jax.Array, " n_points"]:
         if len(x) < 2:
             raise ValueError("At least two points needed for the interpolation.")
         return x
