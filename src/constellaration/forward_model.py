@@ -112,10 +112,14 @@ def forward_model(
     ideal_mhd_parameters: ideal_mhd_parameters_module.IdealMHDParameters | None = None,
     settings: ConstellarationSettings | None = None,
 ) -> ConstellarationMetrics:
-    """Runs the forward model in the supplied boundary coordinates.
+    """Solve the equilibrium in the supplied boundary coordinates and return its metrics.
 
     For benchmark scores, use the problem's `evaluate` method, which also
     standardizes the boundary orientation before computing metrics.
+
+    If you also need the equilibrium, call
+    ``vmec_utils.run_vmec(boundary, mhd_parameters, vmec_settings)`` and then
+    ``metrics_from_equilibrium(equilibrium, settings)``. This avoids solving twice.
 
     Args:
         boundary: the boundary surface of the plasma.

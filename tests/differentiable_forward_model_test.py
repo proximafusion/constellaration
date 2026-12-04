@@ -3,8 +3,13 @@ import jax.numpy as jnp
 import numpy as np
 import vmecpp
 
-from constellaration import differentiable_forward_model, problems
-from constellaration.mhd import pressure_profile, vmec_settings
+from constellaration import differentiable_forward_model, forward_model, problems
+from constellaration.mhd import (
+    ideal_mhd_parameters_utils,
+    pressure_profile,
+    vmec_settings,
+    vmec_utils,
+)
 from constellaration.omnigeneity import gamma_c
 from tests.equilibrium_reference_test import reference_inputs
 from tests.utils.vmec_utils_test import assert_directional_derivative
@@ -51,6 +56,29 @@ def case():
         )
     )
     return design, settings
+
+
+def test_differentiable_model_passes_pressure_and_edge_flux(monkeypatch):
+    reference, settings = case()
+    mhd = ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(reference)
+    observed: list[vmec_utils.VmecppWOut] = []
+    evaluate = forward_model._metrics_from_equilibrium
+
+    def record_equilibrium(equilibrium, *args):
+        observed.append(equilibrium)
+        return evaluate(equilibrium, *args)
+
+    monkeypatch.setattr(forward_model, "_metrics_from_equilibrium", record_equilibrium)
+    with vmecpp.enable_x64(True):
+        differentiable_forward_model.make_forward_model(reference, settings)(reference)
+        [equilibrium] = observed
+        assert equilibrium.phi.dtype == jnp.float64
+        np.testing.assert_allclose(
+            equilibrium.phi[-1], mhd.boundary_toroidal_flux, rtol=1e-12
+        )
+        s = (np.arange(equilibrium.pres.size - 1) + 0.5) / (equilibrium.pres.size - 1)
+        pressure = np.polynomial.polynomial.polyval(s, mhd.pressure.coefficients)
+        np.testing.assert_allclose(equilibrium.pres[1:], pressure, rtol=1e-12)
 
 
 def test_differentiable_metrics_expose_full_mercier_profile():
