@@ -114,6 +114,18 @@ def test_simple_to_build_finite_beta_problem(metrics):
 
 
 @pytest.mark.parametrize(
+    "problem_type",
+    [problems.MaximumBetaQIStellarator, problems.SimpleToBuildFiniteBetaQIStellarator],
+)
+def test_mercier_residual_uses_metric_without_rescaling(metrics, problem_type):
+    problem = problem_type()
+    _, alm_residuals = problem.alm_objective_constraints(metrics)
+    reporting_residuals = problem._normalized_constraint_violations(metrics)
+    assert alm_residuals[5] == pytest.approx(-0.01)
+    assert reporting_residuals[5] == pytest.approx(-0.01)
+
+
+@pytest.mark.parametrize(
     ("problem_type", "count"),
     [
         (problems.MaximumBetaQIStellarator, 7),
