@@ -32,6 +32,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # setuptools-scm needs the git history to compute the version.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -45,6 +47,12 @@ jobs:
           python .github/scripts/write_space_requirements.py
           # Build dependencies of the compiled dependencies (VMEC++, booz-xform).
           printf '%s\n' build-essential cmake libnetcdf-dev > packages.txt
+
+      - name: "Write the version file"
+        run: |
+          # __about__.py is gitignored, so hub-sync must include it by name.
+          pip install setuptools-scm
+          python -m setuptools_scm --force-write-version-files
 
       - uses: huggingface/hub-sync@fdffea8e04104d0bd4e3181c5feb3025f0433ff5 # v0.3.0
         name: "Update proxima-fusion/constellaration-bench-v2"
@@ -62,6 +70,7 @@ jobs:
             packages.txt
             LICENSE
             src/**
+            src/constellaration/__about__.py
             hugging_face_competition/**
           exclude: |
             hugging_face_competition/**/*_test.py
@@ -74,3 +83,35 @@ jobs:
           pip install "huggingface_hub>=1.14,<2"
           python .github/scripts/wait_for_space.py \
             proxima-fusion/constellaration-bench-v2 60
+
+      - name: "Write the evaluator README"
+        run: cp hugging_face_competition/space.evaluator.md README.md
+
+      - uses: huggingface/hub-sync@fdffea8e04104d0bd4e3181c5feb3025f0433ff5 # v0.3.0
+        name: "Update proxima-fusion/constellaration-bench-v2-evaluator"
+        with:
+          github_repo_id: ${{ github.repository }}
+          huggingface_repo_id: proxima-fusion/constellaration-bench-v2-evaluator
+          repo_type: space
+          hf_token: ${{ secrets.HF_TOKEN }}
+          hf_version: "2.4.0"
+          # The same Space code and dependencies, with the evaluator README.
+          include: |
+            README.md
+            requirements.txt
+            packages.txt
+            LICENSE
+            src/**
+            src/constellaration/__about__.py
+            hugging_face_competition/**
+          exclude: |
+            hugging_face_competition/**/*_test.py
+            hugging_face_competition/conftest.py
+
+      - name: "Wait for proxima-fusion/constellaration-bench-v2-evaluator to build and start"
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          pip install "huggingface_hub>=1.14,<2"
+          python .github/scripts/wait_for_space.py \
+            proxima-fusion/constellaration-bench-v2-evaluator 60

@@ -10,11 +10,6 @@ app_file: hugging_face_competition/app.py
 pinned: false
 hf_oauth: true
 hf_oauth_expiration_minutes: 480
-hf_oauth_scopes:
-  - read-repos
-  - write-repos
-  - manage-repos
-  - inference-api
 datasets:
   - proxima-fusion/constellaration
   - proxima-fusion/constellaration-bench-v2-requests
@@ -28,13 +23,21 @@ This file is the Space's README: the sync workflow copies it to the root
 
 ## Layout
 
-The Space runs `hugging_face_competition/app.py` from the repository root on
+This Space runs `hugging_face_competition/app.py` from the repository root on
 the gradio SDK, and imports `constellaration` from `src/` (it is not
-installed). `app.py` builds the page and wires the tabs; submission and
+installed). With `CONSTELLARATION_ROLE=runner` the same `app.py` runs the
+evaluator instead (see `space.evaluator.md`). Otherwise it serves the
+leaderboard. `app.py` builds the page and wires the tabs; submission and
 scoring live in `submit.py`, `evaluation.py` and `utils.py`. Every submission
 is a `constellaration.problems.Design` (a boundary and an optional pressure
 profile); `evaluation.py` checks it and passes each problem what it scores.
 
+- `queue_store.py`: the pure rules of the submission and evaluation queues.
+  `queue_hub.py` reads and commits the submissions dataset. `queue_views.py`
+  builds the queue tables.
+- `worker.py`: the evaluator loop, which runs in the evaluator Space. It
+  shares this app and `version.py` (the constellaration version it scores
+  with).
 - `leaderboard/display/`: the leaderboard table (`leaderboard.py`, a local
   replacement for `gradio-leaderboard`), the Proxima Fusion theme and header
   (`theme.py`, `assets/logo.svg`) and cell links (`formatting.py`).
