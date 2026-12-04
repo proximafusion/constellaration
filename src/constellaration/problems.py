@@ -377,7 +377,9 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
         first = self._first_mercier_surface(len(profile) + 2)
         values = jnp.asarray(profile)[first - 1 :]
         s = jnp.arange(first, len(profile) + 1, dtype=values.dtype) / (len(profile) + 1)
-        # A sufficient floor for a nonnegative conservative soft minimum.
+        # Enforcing this floor at every retained point is sufficient, but
+        # stricter than the reporting soft minimum. The floor increases as
+        # the radial grid adds retained points.
         floor = self.mercier_softmin_temperature * np.log(values.size)
         return legacy, (floor - values) * s**1.5, gamma
 
