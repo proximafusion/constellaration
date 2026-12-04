@@ -49,6 +49,8 @@ def test_finite_beta_lbfgsb_moves_pressure_and_boundary():
     assert initial_metrics.volume_averaged_beta is not None
     assert final_metrics.volume_averaged_beta is not None
     assert final_metrics.volume_averaged_beta > initial_metrics.volume_averaged_beta
+    assert final_metrics.normalized_mercier_profile is not None
+    assert len(final_metrics.normalized_mercier_profile) == 27
     assert (
         problems.Design.model_validate_json(final.model_dump_json()).pressure
         == final.pressure
