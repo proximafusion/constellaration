@@ -1,4 +1,3 @@
-import numpy as np
 import pydantic
 
 from constellaration.geometry import surface_rz_fourier
@@ -41,8 +40,9 @@ def boundary_to_ideal_mhd_parameters(
         The ideal-MHD parameters, including pressure, toroidal current, and boundary
         toroidal flux.
     """
-    minor_radius = surface_rz_fourier.evaluate_minor_radius(surface=boundary)
-    boundary_toroidal_flux = np.pi * minor_radius**2
+    boundary_toroidal_flux = float(
+        surface_rz_fourier.compute_mean_cross_sectional_area(boundary)
+    )
     return IdealMHDParameters(
         pressure=flux_power_series.FluxPowerSeriesProfile(
             coefficients=[1.0, -1.0],

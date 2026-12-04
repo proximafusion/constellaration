@@ -225,7 +225,7 @@ def metrics_from_equilibrium(
     else:
         flux_compression_in_regions_of_bad_curvature = None
 
-    metrics = ConstellarationMetrics(
+    values = dict(
         minimum_normalized_mercier_criterion=magnetics_utils.minimum_normalized_mercier_criterion(
             equilibrium, settings.mercier_softmin_temperature
         ),
@@ -251,4 +251,5 @@ def metrics_from_equilibrium(
         flux_compression_in_regions_of_bad_curvature=flux_compression_in_regions_of_bad_curvature,
     )
 
-    return metrics
+    # This eager API validates JAX scalar leaves as Python reporting floats.
+    return ConstellarationMetrics.model_validate(values)
