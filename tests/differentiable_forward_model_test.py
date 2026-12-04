@@ -96,7 +96,16 @@ def test_all_alm_objectives_and_constraints_are_differentiable():
     ]
     profile = reference.pressure
     assert profile is not None
-    settings.gamma_c_settings = gamma_c.GammaCSettings()
+    # This integration test checks the chain rule, not Γc quadrature fidelity.
+    # Keep the batched reverse-mode check small enough for hosted CI runners.
+    settings.gamma_c_settings = gamma_c.GammaCSettings(
+        n_field_lines=8,
+        n_toroidal_points=64,
+        n_pitch_angles=12,
+        n_bounce_quadrature_points=12,
+        n_extrema_points=48,
+        max_wells_per_transit=8,
+    )
     with vmecpp.enable_x64(True):
         model = differentiable_forward_model.make_forward_model(reference, settings)
         r = jnp.asarray(reference.boundary.r_cos)
