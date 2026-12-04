@@ -98,7 +98,14 @@ HEADER_LINKS = [
 
 def get_leaderboard() -> pd.DataFrame:
     try:
-        ds = load_dataset(results_repo, split="train", download_mode="force_redownload")
+        # Explicit data_files: otherwise `datasets` infers splits from path names,
+        # and a `.dev` version directory makes every result a validation row.
+        ds = load_dataset(
+            results_repo,
+            data_files="**/*.json",
+            split="train",
+            download_mode="force_redownload",
+        )
     except EmptyDatasetError:
         # The dataset exists but holds no results yet.
         return pd.DataFrame(columns=pd.Index(LEADERBOARD_COLUMNS))
