@@ -9,7 +9,7 @@ from constellaration.mhd import ideal_mhd_parameters as ideal_mhd_parameters_mod
 from constellaration.mhd import magnetics_utils, turbulent_transport
 from constellaration.mhd import vmec_settings as vmec_settings_module
 from constellaration.mhd import vmec_utils
-from constellaration.omnigeneity import gamma_c, qi
+from constellaration.omnigeneity import gamma_c, landreman_qi, qi
 from constellaration.utils import pytree
 
 
@@ -43,6 +43,9 @@ class ConstellarationMetrics(pydantic.BaseModel):
     beta_peaking_factor: float | None = None
 
     qi: float | None = None
+    qi_landreman: float | None = None
+    """The Landreman QI distance, summed over the Boozer surfaces as `qi` is."""
+
     mean_nemov_gamma_c: float | None = None
 
     flux_compression_in_regions_of_bad_curvature: float | None = None
@@ -79,6 +82,11 @@ class ConstellarationSettings(pydantic.BaseModel):
         )
     )
     qi_settings: qi.QISettings | None = qi.QISettings()
+    landreman_qi_settings: landreman_qi.LandremanQIEvaluationSettings | None = None
+    """Off by default. A scipy solve per surface, so only `metrics_from_equilibrium`
+    evaluates it, outside any JAX transformation; it needs `qi_settings`, whose Boozer
+    spectrum it shares."""
+
     gamma_c_settings: gamma_c.GammaCSettings | None = None
     turbulent_settings: (
         turbulent_transport.IdealMHDTurbulentTransportMetricsSettings | None
@@ -152,8 +160,68 @@ def metrics_from_equilibrium(
     """Evaluate reporting metrics for an already solved equilibrium."""
     transform = _prepare_boozer_transform(equilibrium, settings)
     gamma = _prepare_gamma_c(equilibrium, settings)
-    metrics = _metrics_from_equilibrium(equilibrium, settings, transform, gamma)
-    return metrics.to_reporting_metrics()
+    metrics = _metrics_from_equilibrium(
+        equilibrium, settings, transform, gamma
+    ).to_reporting_metrics()
+    if settings.landreman_qi_settings is None or transform is None:
+        return metrics
+    spectrum, _ = transform(_boozer_fields(equilibrium))
+    evaluations = landreman_qi_evaluations(
+        spectrum, equilibrium.nfp, settings.landreman_qi_settings
+    )
+    if any(
+        not (
+            evaluation.solution.converged and evaluation.solution.orientation_preserved
+        )
+        for evaluation in evaluations
+    ):
+        return metrics
+    return metrics.model_copy(
+        update={
+            "qi_landreman": sum(
+                evaluation.solution.distance for evaluation in evaluations
+            )
+        }
+    )
+
+
+def qi_spectrum(
+    equilibrium: vmec_utils.VmecppWOut, settings: ConstellarationSettings
+) -> boozer_module.BoozerSpectrum | None:
+    """The Boozer spectrum the QI metrics are taken of, `None` where QI is off."""
+    transform = _prepare_boozer_transform(equilibrium, settings)
+    return None if transform is None else transform(_boozer_fields(equilibrium))[0]
+
+
+def landreman_qi_evaluations(
+    spectrum: boozer_module.BoozerSpectrum,
+    n_field_periods: int,
+    settings: landreman_qi.LandremanQIEvaluationSettings,
+) -> list[landreman_qi.LandremanQIEvaluation]:
+    """The Landreman QI evaluation of each surface of the spectrum.
+
+    Args:
+        spectrum: The Boozer spectrum, with its iota on each surface.
+        n_field_periods: The configuration's number of field periods.
+        settings: The seeds and the solves.
+
+    Returns:
+        One evaluation per surface, minimized over the QI field's shape and extrema,
+        with its convergence record.
+    """
+    return [
+        landreman_qi.evaluate_landreman_qi_distance(
+            landreman_qi.BoozerSurfaceSpectrum(
+                xm_b=np.asarray(spectrum.xm_b),
+                xn_b=np.asarray(spectrum.xn_b),
+                bmnc_b=np.asarray(spectrum.bmnc_b[:, surface]),
+                iota=float(spectrum.iota[surface]),
+            ),
+            n_field_periods,
+            settings,
+        )
+        for surface in range(spectrum.bmnc_b.shape[1])
+    ]
 
 
 def _metrics_from_equilibrium(
