@@ -121,7 +121,6 @@ def test_constellaration_is_imported_from_src():
     assert Path(constellaration.__file__).resolve().is_relative_to(src)
 
 
-
 @pytest.fixture
 def missing_results(monkeypatch):
     def missing(*_a, **_k):

@@ -37,6 +37,22 @@ def result_path(submission_filename: str, evaluation: int) -> str:
     return f"{directory}/{stem}_eval{evaluation}.json"
 
 
+# Keys every queue record must have; records without them are skipped on read.
+REQUIRED_FIELDS = (
+    "submission_filename",
+    "submission_time",
+    "problem_type",
+    "user",
+    "constellaration_version",
+    "boundary_sha256",
+    "status",
+    "promoted_at",
+    "started_at",
+    "evaluation",
+    "claim_id",
+)
+
+
 def new_record(
     problem_type: str,
     user: str,
