@@ -26,8 +26,8 @@ def metrics():
         vacuum_well=0,
         minimum_normalized_magnetic_gradient_scale_length=2,
         qi=1e-5,
-        minimum_normalized_mercier_criterion=0.01,
-        magnetic_mirror_ratio_well=0.04,
+        normalized_mercier_profile=(0.01,),
+        mean_nemov_gamma_c=0.005,
         volume_averaged_beta=0.03,
         beta_peaking_factor=3,
     )
@@ -44,8 +44,8 @@ def test_maximum_beta_problem(metrics):
         ("qi", 1.01e-4),
         ("edge_rotational_transform_over_n_field_periods", 0.224),
         ("max_elongation", 7.01),
-        ("minimum_normalized_mercier_criterion", 0),
-        ("magnetic_mirror_ratio_well", 0.05),
+        ("normalized_mercier_profile", (0.0,)),
+        ("mean_nemov_gamma_c", 0.01),
         ("qi", None),
         ("volume_averaged_beta", None),
     ]:
@@ -84,8 +84,8 @@ def test_simple_to_build_finite_beta_problem(metrics):
         ("edge_rotational_transform_over_n_field_periods", 0.224),
         ("edge_magnetic_mirror_ratio", 0.201),
         ("max_elongation", 7.01),
-        ("minimum_normalized_mercier_criterion", 0),
-        ("magnetic_mirror_ratio_well", 0.05),
+        ("normalized_mercier_profile", (0.0,)),
+        ("mean_nemov_gamma_c", 0.01),
         ("volume_averaged_beta", 0.02999),
         ("beta_peaking_factor", 2.899),
         ("beta_peaking_factor", 3.101),
@@ -114,6 +114,49 @@ def test_simple_to_build_finite_beta_problem(metrics):
 
 
 @pytest.mark.parametrize(
+    "problem_type",
+    [problems.MaximumBetaQIStellarator, problems.SimpleToBuildFiniteBetaQIStellarator],
+)
+def test_mercier_residuals_are_derived_from_profile(metrics, problem_type):
+    problem = problem_type()
+    _, alm_residuals = problem.alm_objective_constraints(metrics)
+    reporting_residuals = problem._normalized_constraint_violations(metrics)
+    assert alm_residuals[5] == pytest.approx(-0.01 * 0.5**1.5)
+    assert reporting_residuals[5] == pytest.approx(-0.01)
+
+    metrics = metrics.model_copy(update={"normalized_mercier_profile": (-0.08, 0.08)})
+    _, sampled = problem.alm_objective_constraints(metrics)
+    floor = problem.mercier_softmin_temperature * np.log(2)
+    weights = (np.arange(1, 3) / 3) ** 1.5
+    np.testing.assert_allclose(
+        sampled[5:7], weights * (floor - np.array([-0.08, 0.08]))
+    )
+    np.testing.assert_allclose(sampled[:5], alm_residuals[:5])
+    np.testing.assert_allclose(sampled[7:], alm_residuals[6:])
+
+    problem = problem_type(mercier_softmin_temperature=0.01)
+    marginal = metrics.model_copy(update={"normalized_mercier_profile": (0.005, 0.005)})
+    assert not problem.is_feasible(marginal)
+    _, sampled = problem.alm_objective_constraints(marginal)
+    assert np.all(sampled[5:7] > 0)
+
+    # On a 21-point full grid, omit s=0.05 but keep s=0.1.
+    masked = metrics.model_copy(
+        update={"normalized_mercier_profile": (np.nan,) + (0.03,) * 18}
+    )
+    assert problem.is_feasible(masked)
+    _, sampled = problem.alm_objective_constraints(masked)
+    assert sampled.size == problem.n_alm_constraints(21) == problem.n_constraints + 17
+    floor = problem.mercier_softmin_temperature * np.log(18)
+    np.testing.assert_allclose(sampled[5], (floor - 0.03) * 0.1**1.5, rtol=2e-6)
+    assert not problem.is_feasible(
+        masked.model_copy(
+            update={"normalized_mercier_profile": (np.nan, -0.01) + (0.03,) * 17}
+        )
+    )
+
+
+@pytest.mark.parametrize(
     ("problem_type", "count"),
     [
         (problems.MaximumBetaQIStellarator, 7),
@@ -127,8 +170,12 @@ def test_missing_or_invalid_common_metrics_are_infeasible(metrics, problem_type,
         ("qi", -1),
         ("qi", np.nan),
         ("volume_averaged_beta", None),
-        ("minimum_normalized_mercier_criterion", np.nan),
-        ("magnetic_mirror_ratio_well", None),
+        ("normalized_mercier_profile", None),
+        ("normalized_mercier_profile", ()),
+        ("normalized_mercier_profile", (np.nan,)),
+        ("mean_nemov_gamma_c", None),
+        ("mean_nemov_gamma_c", np.nan),
+        ("mean_nemov_gamma_c", -0.001),
     ]:
         invalid = metrics.model_copy(update={name: value})
         assert np.array_equal(
@@ -159,6 +206,8 @@ def test_candidate_pressure_reaches_forward_model(monkeypatch, metrics):
         )
         assert ideal_mhd_parameters.toroidal_current.coefficients == [0.0]
         assert settings.qi_settings is not None
+        assert settings.gamma_c_settings is not None
+        assert settings.gamma_c_settings.gamma_c_surfaces == (0.25,)
         return metrics, None
 
     monkeypatch.setattr(forward_model, "forward_model", evaluate)

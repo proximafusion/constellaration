@@ -14,7 +14,11 @@ import constellaration.geometry.surface_rz_fourier as rz_fourier
 import constellaration.optimization.augmented_lagrangian as al
 import constellaration.optimization.settings as optimization_settings
 from constellaration import forward_model, problems
-from constellaration.mhd import ideal_mhd_parameters_utils, pressure_profile
+from constellaration.mhd import (
+    ideal_mhd_parameters_utils,
+    pressure_profile,
+    vmec_settings,
+)
 from constellaration.utils import pytree
 
 NAN_TO_HIGH_VALUE = 10.0
@@ -59,26 +63,33 @@ def _finite_beta_objective_constraints(
             ideal_mhd_parameters=ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(
                 design
             ),
-            settings=settings,
+            settings=problem._with_required_metrics(settings),
         )
-        value, minimize = problem.get_objective(metrics)
-        constraints = problem._normalized_constraint_violations(metrics)
-        if not np.isfinite(value) or not np.all(np.isfinite(constraints)):
+        if not np.all(np.isfinite(problem._normalized_constraint_violations(metrics))):
             raise RuntimeError("required metric is missing or nonfinite")
-        return (
-            (jnp.array(value if minimize else -value), jnp.array(constraints)),
-            metrics,
-        )
+        value, constraints = problem.alm_objective_constraints(metrics)
+        if not np.isfinite(value) or not np.all(np.isfinite(constraints)):
+            raise RuntimeError("required metric is nonfinite")
+        return (jnp.asarray(value), constraints), metrics
     except (RuntimeError, ValueError) as exc:
         if isinstance(exc, ValueError) and str(exc) not in (
             "Minimum of B is at the boundary.",
             "Not enough crossings found.",
         ):
             raise
+        resolution = (
+            settings.vmec_settings
+            or vmec_settings.create_vmec_settings_from_preset(
+                design.boundary, settings.vmec_preset_settings
+            )
+        )
+        n_constraints = problem.n_alm_constraints(
+            resolution.multigrid_steps[-1].n_flux_surfaces
+        )
         return (
             (
                 jnp.array(NAN_TO_HIGH_VALUE),
-                jnp.full(problem.n_constraints, NAN_TO_HIGH_VALUE),
+                jnp.full(n_constraints, NAN_TO_HIGH_VALUE),
             ),
             None,
         )

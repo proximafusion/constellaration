@@ -1,14 +1,19 @@
 import abc
 from typing import ClassVar
 
+import jax
+import jax.numpy as jnp
 import jaxtyping as jt
 import numpy as np
 import pydantic
+from pydantic import PositiveFloat
 from pymoo.indicators import hv
 
 from constellaration import forward_model
 from constellaration.geometry import surface_rz_fourier
 from constellaration.mhd import ideal_mhd_parameters_utils, pressure_profile
+from constellaration.omnigeneity import gamma_c
+from constellaration.utils import pytree
 
 _DEFAULT_RELATIVE_TOLERANCE = 1e-2
 
@@ -140,9 +145,7 @@ class GeometricalProblem(SingleObjectiveProblem, pydantic.BaseModel):
 
     _average_triangularity_upper_bound: float = -0.5
 
-    _edge_rotational_transform_over_n_field_periods_lower_bound: (
-        pydantic.PositiveFloat
-    ) = 0.3
+    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.3
 
     _does_it_require_qi: bool = False
 
@@ -150,18 +153,18 @@ class GeometricalProblem(SingleObjectiveProblem, pydantic.BaseModel):
 
     def alm_objective_constraints(
         self, metrics: forward_model.ConstellarationMetrics
-    ) -> tuple[float, np.ndarray]:
+    ) -> tuple[float | jax.Array, jax.Array]:
         """Return the minimization objective and signed residuals for AL."""
-        objective = np.array(metrics.max_elongation)
-        constraints = np.array(
+        objective = metrics.max_elongation
+        constraints = jnp.array(
             [
                 metrics.aspect_ratio - self._aspect_ratio_upper_bound,
                 metrics.average_triangularity - self._average_triangularity_upper_bound,
                 self._edge_rotational_transform_over_n_field_periods_lower_bound
-                - np.abs(metrics.edge_rotational_transform_over_n_field_periods),
+                - jnp.abs(metrics.edge_rotational_transform_over_n_field_periods),
             ]
         )
-        return float(objective), constraints
+        return objective, constraints
 
     def get_objective(
         self, metrics: forward_model.ConstellarationMetrics
@@ -232,9 +235,7 @@ class SimpleToBuildQIStellarator(SingleObjectiveProblem, pydantic.BaseModel):
 
     _aspect_ratio_upper_bound: pydantic.PositiveFloat = 10.0
 
-    _edge_rotational_transform_over_n_field_periods_lower_bound: (
-        pydantic.PositiveFloat
-    ) = 0.25
+    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.25
 
     _log10_qi_upper_bound: pydantic.NegativeFloat = -4.0
 
@@ -248,25 +249,41 @@ class SimpleToBuildQIStellarator(SingleObjectiveProblem, pydantic.BaseModel):
 
     def alm_objective_constraints(
         self, metrics: forward_model.ConstellarationMetrics
-    ) -> tuple[float, np.ndarray]:
+    ) -> tuple[float | jax.Array, jax.Array]:
         """Return the minimization objective and signed residuals for AL."""
-        objective = np.array(
-            20.0 - metrics.minimum_normalized_magnetic_gradient_scale_length
+        return (
+            20.0 - metrics.minimum_normalized_magnetic_gradient_scale_length,
+            self._qi_constraints(metrics, jnp),
         )
-        constraints = np.array(
+
+    def _qi_constraints(self, metrics: forward_model.ConstellarationMetrics, xp):
+        q = metrics.qi
+        return xp.stack(
             [
                 metrics.aspect_ratio - self._aspect_ratio_upper_bound,
                 self._edge_rotational_transform_over_n_field_periods_lower_bound
-                - np.abs(metrics.edge_rotational_transform_over_n_field_periods),
-                np.log10(metrics.qi) - self._log10_qi_upper_bound
-                if metrics.qi is not None
+                - xp.abs(metrics.edge_rotational_transform_over_n_field_periods),
+                xp.log10(xp.maximum(q, xp.finfo(xp.asarray(q, dtype=float).dtype).tiny))
+                - self._log10_qi_upper_bound
+                if q is not None
                 else 1.0,
                 metrics.edge_magnetic_mirror_ratio
                 - self._edge_magnetic_mirror_ratio_upper_bound,
                 metrics.max_elongation - self._max_elongation_upper_bound,
             ]
         )
-        return float(objective), constraints
+
+    def _normalized_qi_constraints(self, metrics, xp):
+        scales = xp.array(
+            [
+                self._aspect_ratio_upper_bound,
+                self._edge_rotational_transform_over_n_field_periods_lower_bound,
+                -self._log10_qi_upper_bound,
+                self._edge_magnetic_mirror_ratio_upper_bound,
+                self._max_elongation_upper_bound,
+            ]
+        )
+        return self._qi_constraints(metrics, xp) / scales
 
     def get_objective(
         self, metrics: forward_model.ConstellarationMetrics
@@ -284,29 +301,10 @@ class SimpleToBuildQIStellarator(SingleObjectiveProblem, pydantic.BaseModel):
         self, metrics: forward_model.ConstellarationMetrics
     ) -> np.ndarray:
         assert metrics.qi is not None
-        constraint_violations = np.array(
-            [
-                metrics.aspect_ratio - self._aspect_ratio_upper_bound,
-                self._edge_rotational_transform_over_n_field_periods_lower_bound
-                - np.abs(metrics.edge_rotational_transform_over_n_field_periods),
-                np.log10(metrics.qi) - self._log10_qi_upper_bound,
-                metrics.edge_magnetic_mirror_ratio
-                - self._edge_magnetic_mirror_ratio_upper_bound,
-                metrics.max_elongation - self._max_elongation_upper_bound,
-            ]
-        )
-        constraint_targets = np.array(
-            [
-                self._aspect_ratio_upper_bound,
-                self._edge_rotational_transform_over_n_field_periods_lower_bound,
-                self._log10_qi_upper_bound,
-                self._edge_magnetic_mirror_ratio_upper_bound,
-                self._max_elongation_upper_bound,
-            ]
-        )
-        return constraint_violations / np.abs(constraint_targets)
+        return self._normalized_qi_constraints(metrics, np)
 
 
+@pytree.register_pydantic_data
 class Design(pydantic.BaseModel):
     """Boundary and optional pressure profile for equilibrium optimization.
 
@@ -325,38 +323,91 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
     """Shared QI and sampled-stability constraints for joint candidates."""
 
     _max_elongation_upper_bound: pydantic.PositiveFloat = 7.0
-    _magnetic_mirror_ratio_well_upper_bound: pydantic.PositiveFloat = 0.05
-    _edge_rotational_transform_over_n_field_periods_lower_bound: (
-        pydantic.PositiveFloat
-    ) = 0.225
+    _gamma_c_upper_bound: pydantic.PositiveFloat = 0.01
+    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.225
+
+    n_constraints: ClassVar[int]
+
+    mercier_softmin_temperature: float = pydantic.Field(
+        default=1e-3, gt=0, allow_inf_nan=False
+    )
 
     def _common_constraint_violations(
         self, metrics: forward_model.ConstellarationMetrics
     ) -> tuple[np.ndarray, float, float] | None:
-        """Return inherited QI constraints and the two stability violations."""
+        """Return the QI, Mercier and Nemov Γ_c residuals."""
         required = (
             metrics.qi,
-            metrics.minimum_normalized_mercier_criterion,
-            metrics.magnetic_mirror_ratio_well,
+            metrics.mean_nemov_gamma_c,
             metrics.volume_averaged_beta,
         )
         if any(value is None or not np.isfinite(value) for value in required):
             return None
         assert metrics.qi is not None
-        assert metrics.minimum_normalized_mercier_criterion is not None
-        assert metrics.magnetic_mirror_ratio_well is not None
-        if metrics.qi < 0:
+        mercier = metrics.normalized_mercier_profile
+        if mercier is None or len(mercier) == 0:
+            return None
+        first = self._first_mercier_surface(len(mercier) + 2)
+        mercier = mercier[first - 1 :]
+        if not np.all(np.isfinite(mercier)):
+            return None
+        assert metrics.mean_nemov_gamma_c is not None
+        if metrics.qi < 0 or metrics.mean_nemov_gamma_c < 0:
             return None
 
-        # log10(0) represents perfect QI, but keep optimizer outputs finite.
-        legacy_metrics = metrics.model_copy(update={"qi": max(metrics.qi, 1e-300)})
-        legacy = super()._normalized_constraint_violations(legacy_metrics)
-        mercier = -metrics.minimum_normalized_mercier_criterion / 1e-3
-        mirror_well = (
-            metrics.magnetic_mirror_ratio_well
-            - self._magnetic_mirror_ratio_well_upper_bound
-        ) / self._magnetic_mirror_ratio_well_upper_bound
-        return legacy, mercier, mirror_well
+        legacy, gamma = self._qi_gamma_constraints(metrics, np)
+        temperature = self.mercier_softmin_temperature
+        softmin_residual = temperature * np.logaddexp.reduce(
+            -np.asarray(mercier) / temperature
+        )
+        return legacy, softmin_residual, gamma
+
+    def _qi_gamma_constraints(self, metrics, xp):
+        legacy = self._normalized_qi_constraints(metrics, xp)
+        gamma = metrics.mean_nemov_gamma_c
+        if gamma is None:
+            raise ValueError("Finite-beta QI problems require Nemov Gamma_c")
+        return legacy, gamma / self._gamma_c_upper_bound - 1
+
+    def _finite_beta_constraints(self, metrics):
+        legacy, gamma = self._qi_gamma_constraints(metrics, jnp)
+        profile = metrics.normalized_mercier_profile
+        if profile is None or len(profile) == 0:
+            raise ValueError("Finite-beta QI problems require a Mercier profile")
+        first = self._first_mercier_surface(len(profile) + 2)
+        values = jnp.asarray(profile)[first - 1 :]
+        s = jnp.arange(first, len(profile) + 1, dtype=values.dtype) / (len(profile) + 1)
+        # Enforcing this floor at every retained point is sufficient, but
+        # stricter than the reporting soft minimum. The floor increases as
+        # the radial grid adds retained points.
+        floor = self.mercier_softmin_temperature * np.log(values.size)
+        return legacy, (floor - values) * s**1.5, gamma
+
+    @staticmethod
+    def _first_mercier_surface(n_flux_surfaces: int) -> int:
+        # Keep s >= 1/10 on the fixed VMEC grid, including equality.
+        return (n_flux_surfaces - 1 + 9) // 10
+
+    def n_alm_constraints(self, n_flux_surfaces: int) -> int:
+        """Replace the reported Mercier soft minimum with the retained samples."""
+        n_mercier = n_flux_surfaces - 1 - self._first_mercier_surface(n_flux_surfaces)
+        return self.n_constraints - 1 + n_mercier
+
+    def _with_required_metrics(
+        self, settings: forward_model.ConstellarationSettings
+    ) -> forward_model.ConstellarationSettings:
+        update: dict[str, object] = {
+            "gamma_c_settings": settings.gamma_c_settings or gamma_c.GammaCSettings(),
+        }
+        if settings.vmec_settings is None:
+            update["vmec_preset_settings"] = settings.vmec_preset_settings.model_copy(
+                update={"force_balance_mercier": True}
+            )
+        else:
+            update["vmec_settings"] = settings.vmec_settings.model_copy(
+                update={"force_balance_mercier": True}
+            )
+        return settings.model_copy(update=update)
 
     def evaluate(self, design: Design) -> EvaluationSingleObjective:
         if design.pressure is None:
@@ -366,7 +417,9 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
             ideal_mhd_parameters=ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(
                 design
             ),
-            settings=forward_model.ConstellarationSettings.default_high_fidelity(),
+            settings=self._with_required_metrics(
+                forward_model.ConstellarationSettings.default_high_fidelity()
+            ),
         )
         objective, minimize = self.get_objective(metrics)
         return EvaluationSingleObjective(
@@ -387,13 +440,13 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
         4. Edge magnetic mirror ratio <= 0.2.
         5. Maximum elongation <= 7.
         6. Conservative soft minimum of the normalized Mercier criterion > 0.
-        7. Magnetic mirror-ratio well < 0.05.
+        7. Mean Nemov Γ_c < 0.01 (by default at s = 0.25).
 
     There is no minimum beta or beta-peaking constraint.
     All bounds are enforced without a relative feasibility tolerance. Mercier
-    is evaluated on interior VMEC radial samples; mirror-ratio well is a max-J
-    proxy, not proof of max-J. Toroidal current is zero, and edge flux is
-    estimated for an approximately 1 T axis field.
+    is evaluated on interior VMEC samples with normalized toroidal flux
+    s >= 0.1. Nemov Γ_c is a confinement proxy. Toroidal current is zero, and
+    edge flux is estimated for an approximately 1 T axis field.
 
     Scoring:
         * Maximizes VMEC's volume-averaged beta, expressed as a fraction.
@@ -407,14 +460,21 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
         log10_qi_upper_bound: Maximum log10 of the QI residual.
         edge_magnetic_mirror_ratio_upper_bound: Maximum edge mirror ratio.
         max_elongation_upper_bound: Maximum elongation.
-        magnetic_mirror_ratio_well_upper_bound: Strict upper bound on mirror well.
     """
 
     _aspect_ratio_upper_bound: pydantic.PositiveFloat = 12.0
 
-    @property
-    def n_constraints(self) -> int:
-        return 7
+    n_constraints: ClassVar[int] = 7
+    """Number of reported constraint groups, not the AL residual dimension."""
+
+    def alm_objective_constraints(
+        self,
+        metrics: forward_model.ConstellarationMetrics,
+    ) -> tuple[float | jax.Array, jax.Array]:
+        beta = metrics.volume_averaged_beta
+        assert beta is not None
+        legacy, mercier, gamma = self._finite_beta_constraints(metrics)
+        return -beta, jnp.concatenate((legacy, mercier, jnp.stack((gamma,))))
 
     def _normalized_constraint_violations(
         self, metrics: forward_model.ConstellarationMetrics
@@ -422,15 +482,15 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
         common = self._common_constraint_violations(metrics)
         if common is None:
             return np.full(self.n_constraints, np.inf)
-        legacy, mercier, mirror_well = common
-        violations = np.concatenate((legacy, [mercier, mirror_well]))
+        legacy, mercier, gamma = common
+        violations = np.concatenate((legacy, [mercier, gamma]))
         return np.where(np.isfinite(violations), violations, np.inf)
 
     def is_feasible(self, metrics: forward_model.ConstellarationMetrics) -> bool:
         violations = self._normalized_constraint_violations(metrics)
-        aspect, _, _, _, _, mercier, mirror_well = violations
+        aspect, _, _, _, _, mercier, gamma = violations
         return bool(
-            np.all(violations <= 0) and aspect < 0 and mercier < 0 and mirror_well < 0
+            np.all(violations <= 0) and aspect < 0 and mercier < 0 and gamma < 0
         )
 
     def get_objective(
@@ -456,15 +516,15 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
         4. Edge magnetic mirror ratio <= 0.2.
         5. Maximum elongation <= 7.
         6. Conservative soft minimum of the normalized Mercier criterion > 0.
-        7. Magnetic mirror-ratio well < 0.05.
+        7. Mean Nemov Γ_c < 0.01 (by default at s = 0.25).
         8. VMEC volume-averaged beta >= 0.03.
         9. Beta peaking in [2.9, 3.1], inclusive. Beta peaking is axis beta
            divided by VMEC's volume-averaged beta.
 
     All bounds are enforced without a relative feasibility tolerance. Mercier
-    is evaluated on interior VMEC radial samples; mirror-ratio well is a max-J
-    proxy, not proof of max-J. Toroidal current is zero, and edge flux is
-    estimated for an approximately 1 T axis field.
+    is evaluated on interior VMEC samples with normalized toroidal flux
+    s >= 0.1. Nemov Γ_c is a confinement proxy. Toroidal current is zero, and
+    edge flux is estimated for an approximately 1 T axis field.
 
     Scoring:
         * Maximizes the minimum normalized magnetic gradient scale length at the
@@ -479,14 +539,22 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
         log10_qi_upper_bound: Maximum log10 of the QI residual.
         edge_magnetic_mirror_ratio_upper_bound: Maximum edge mirror ratio.
         max_elongation_upper_bound: Maximum elongation.
-        magnetic_mirror_ratio_well_upper_bound: Strict upper bound on mirror well.
     """
 
     _aspect_ratio_upper_bound: pydantic.PositiveFloat = 5.0
 
-    @property
-    def n_constraints(self) -> int:
-        return 10
+    n_constraints: ClassVar[int] = 10
+    """Number of reported constraint groups, not the AL residual dimension."""
+
+    def alm_objective_constraints(
+        self,
+        metrics: forward_model.ConstellarationMetrics,
+    ) -> tuple[float | jax.Array, jax.Array]:
+        residuals = self._finite_beta_constraints(metrics)
+        return (
+            -metrics.minimum_normalized_magnetic_gradient_scale_length,
+            self._append_beta_constraints(residuals, metrics, jnp),
+        )
 
     def _normalized_constraint_violations(
         self, metrics: forward_model.ConstellarationMetrics
@@ -495,27 +563,34 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
         peaking = metrics.beta_peaking_factor
         if common is None or peaking is None or not np.isfinite(peaking):
             return np.full(self.n_constraints, np.inf)
-        legacy, mercier, mirror_well = common
-        beta = metrics.volume_averaged_beta
+        violations = self._append_beta_constraints(common, metrics, np)
+        return np.where(np.isfinite(violations), violations, np.inf)
+
+    @staticmethod
+    def _append_beta_constraints(common, metrics, xp):
+        legacy, mercier, gamma = common
+        beta, peaking = metrics.volume_averaged_beta, metrics.beta_peaking_factor
         assert beta is not None
-        violations = np.concatenate(
+        assert peaking is not None
+        return xp.concatenate(
             (
                 legacy,
-                [
-                    mercier,
-                    mirror_well,
-                    (0.03 - beta) / 0.03,
-                    (2.9 - peaking) / 3.0,
-                    (peaking - 3.1) / 3.0,
-                ],
+                xp.atleast_1d(mercier),
+                xp.stack(
+                    (
+                        gamma,
+                        (0.03 - beta) / 0.03,
+                        (2.9 - peaking) / 3.0,
+                        (peaking - 3.1) / 3.0,
+                    )
+                ),
             )
         )
-        return np.where(np.isfinite(violations), violations, np.inf)
 
     def is_feasible(self, metrics: forward_model.ConstellarationMetrics) -> bool:
         violations = self._normalized_constraint_violations(metrics)
-        _, _, _, _, _, mercier, mirror_well, _, _, _ = violations
-        return bool(np.all(violations <= 0) and mercier < 0 and mirror_well < 0)
+        _, _, _, _, _, mercier, gamma, _, _, _ = violations
+        return bool(np.all(violations <= 0) and mercier < 0 and gamma < 0)
 
 
 class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
@@ -555,17 +630,13 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
         vacuum_well_lower_bound: Minimum required vacuum well.
     """
 
-    _edge_rotational_transform_over_n_field_periods_lower_bound: (
-        pydantic.PositiveFloat
-    ) = 0.25
+    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.25
 
     _log10_qi_upper_bound: pydantic.NegativeFloat = -3.5
 
     _edge_magnetic_mirror_ratio_upper_bound: pydantic.PositiveFloat = 0.25
 
-    _flux_compression_in_regions_of_bad_curvature_upper_bound: (
-        pydantic.PositiveFloat
-    ) = 0.9
+    _flux_compression_in_regions_of_bad_curvature_upper_bound: PositiveFloat = 0.9
 
     _vacuum_well_lower_bound: pydantic.NonNegativeFloat = 0.0
 
@@ -578,17 +649,21 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
 
     def alm_objective_constraints(
         self, metrics: forward_model.ConstellarationMetrics
-    ) -> tuple[float, np.ndarray]:
+    ) -> tuple[float | jax.Array, jax.Array]:
         """Return the minimization objective and signed residuals for AL."""
-        objective = np.array(
-            20.0 - metrics.minimum_normalized_magnetic_gradient_scale_length
-        )
-        constraints = np.array(
+        objective = 20.0 - metrics.minimum_normalized_magnetic_gradient_scale_length
+        constraints = jnp.array(
             [
                 metrics.aspect_ratio - self.aspect_ratio_upper_bound,
                 self._edge_rotational_transform_over_n_field_periods_lower_bound
-                - np.abs(metrics.edge_rotational_transform_over_n_field_periods),
-                np.log10(metrics.qi) - self._log10_qi_upper_bound
+                - jnp.abs(metrics.edge_rotational_transform_over_n_field_periods),
+                jnp.log10(
+                    jnp.maximum(
+                        metrics.qi,
+                        jnp.finfo(jnp.asarray(metrics.qi, dtype=float).dtype).tiny,
+                    )
+                )
+                - self._log10_qi_upper_bound
                 if metrics.qi is not None
                 else 1.0,
                 metrics.edge_magnetic_mirror_ratio
@@ -600,7 +675,7 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
                 100 * self._vacuum_well_lower_bound - 100 * metrics.vacuum_well,
             ]
         )
-        return float(objective), constraints
+        return objective, constraints
 
     def evaluate(
         self, boundaries: list[surface_rz_fourier.SurfaceRZFourier]

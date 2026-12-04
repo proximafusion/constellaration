@@ -5,6 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 import vmecpp
+from scipy.special import logsumexp
 
 from constellaration import forward_model, initial_guess
 from constellaration.geometry import surface_utils
@@ -43,9 +44,7 @@ def test_mercier_softmin():
         magnetics_utils.minimum_normalized_mercier_criterion(equilibrium, 0)
 
 
-def test_mirror_and_beta():
-    assert magnetics_utils.mirror_ratio_well(0.1, 0.11) == pytest.approx(2 / 21)
-    assert np.isinf(magnetics_utils.mirror_ratio_well(0, 0))
+def test_beta_peaking_factor():
     equilibrium = vmec_utils.VmecppWOut.model_construct(
         betatotal=0.03, beta_vol=np.array([0.0, 0.09, 0.07])
     )
@@ -80,9 +79,8 @@ def test_metrics_from_real_vmec():
         (1.5 * wout.beta_vol[1] - 0.5 * wout.beta_vol[2]) / wout.betatotal
     )
     interior = wout.DMerc[1:-1] * wout.phi[-1] ** 2
-    value = metrics.minimum_normalized_mercier_criterion
-    assert value is not None
-    assert value <= np.min(interior)
+    assert metrics.normalized_mercier_profile is not None
+    np.testing.assert_allclose(metrics.normalized_mercier_profile, interior, rtol=1e-6)
 
 
 def _magnetic_values(equilibrium):
@@ -112,11 +110,10 @@ def test_magnetic_values(name):
     ]
     np.testing.assert_array_less(actual[:2], hard_mirror)
     np.testing.assert_allclose(actual[:2], hard_mirror, atol=1e-3, rtol=0)
+    interior = np.asarray(equilibrium.DMerc[1:-1]) * float(equilibrium.phi[-1]) ** 2
+    mercier = -1e-3 * float(np.asarray(logsumexp(-interior / 1e-3)))
     np.testing.assert_allclose(
-        actual[2:],
-        [expected["vacuum_well"], expected["minimum_normalized_mercier_criterion"]],
-        rtol=1e-10,
-        atol=1e-11,
+        actual[2:], [expected["vacuum_well"], mercier], rtol=1e-10, atol=1e-11
     )
 
 

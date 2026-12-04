@@ -34,37 +34,21 @@ def minimum_normalized_mercier_criterion(
         The conservative soft minimum, or None if there are no interior samples
         and NaN if any normalized interior value is nonfinite.
     """
+    return mercier_soft_minimum(normalized_mercier_profile(equilibrium), temperature)
+
+
+def normalized_mercier_profile(equilibrium: vmec_utils.VmecppWOut) -> jax.Array:
+    """Return all interior full-grid samples of DMerc times edge flux squared."""
+    return jnp.asarray(equilibrium.DMerc)[1:-1] * equilibrium.phi[-1] ** 2
+
+
+def mercier_soft_minimum(values: jax.Array, temperature: float) -> jax.Array | None:
     if not np.isfinite(temperature) or temperature <= 0:
         raise ValueError("temperature must be finite and positive")
-    values = jnp.asarray(equilibrium.DMerc)[1:-1] * equilibrium.phi[-1] ** 2
     if not values.size:
         return None
     minimum = -temperature * logsumexp(-values / temperature)
     return jnp.where(jnp.all(jnp.isfinite(values)), minimum, jnp.nan)
-
-
-def mirror_ratio_well(axis: float, edge: float) -> float:
-    r"""Return the unsigned normalized difference of edge and axis mirror ratios.
-
-    The metric :math:`2|M_\mathrm{edge}-M_\mathrm{axis}|/
-    (M_\mathrm{edge}+M_\mathrm{axis})` favors radially flat mirror ratios.
-    This is motivated by the flat-mirror QI fields of Velasco et al.,
-    "Robust stellarator optimization via flat mirror magnetic fields" (2023),
-    https://doi.org/10.1088/1741-4326/acfe8a. This axis-to-edge measure is only
-    a max-J proxy, not a proof of max-J.
-
-    Args:
-        axis: Magnetic mirror ratio on the magnetic axis.
-        edge: Magnetic mirror ratio at the plasma edge.
-
-    Returns:
-        The dimensionless well, or infinity if the denominator is nonfinite or
-        no larger than 1e-14.
-    """
-    denominator = axis + edge
-    if not np.isfinite(denominator) or denominator <= 1e-14:
-        return float(np.inf)
-    return float(2 * abs(edge - axis) / denominator)
 
 
 def beta_peaking_factor(equilibrium: vmec_utils.VmecppWOut) -> jax.Array | None:
