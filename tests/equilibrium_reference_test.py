@@ -106,6 +106,9 @@ def test_reference_metrics(name):
     )
     actual = forward_model.metrics_from_equilibrium(wout, settings)
     actual_values, expected_values = actual.model_dump(), expected.model_dump()
+    # The legacy fixtures do not request the opt-in Nemov metric.
+    assert actual_values.pop("mean_nemov_gamma_c") is None
+    assert expected_values.pop("mean_nemov_gamma_c") is None
     # The outer-surface poloidal origin can shift, and the height maximum is
     # now refined between quadrature points rather than rounded to the grid.
     key = "average_triangularity"
