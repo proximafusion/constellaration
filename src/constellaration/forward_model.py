@@ -31,6 +31,7 @@ class ConstellarationMetrics(pydantic.BaseModel):
     vacuum_well: float
 
     minimum_normalized_magnetic_gradient_scale_length: float
+    """Normalized edge gradient-length minimum estimated with Newton refinement."""
 
     minimum_normalized_mercier_criterion: float | None = None
     magnetic_mirror_ratio_well: float | None = None
@@ -157,14 +158,12 @@ def _metrics_from_equilibrium(
     mirror = magnetics_utils.magnetic_mirror_ratio(equilibrium).values
     axis_magnetic_mirror_ratio, edge_magnetic_mirror_ratio = mirror[0], mirror[-1]
 
-    phi_upper_bound = (
-        2 * np.pi / equilibrium.n_field_periods / (1 + int(not equilibrium.lasym))
-    )
+    # Use one periodic field period without duplicating either endpoint.
+    # Keep half the legacy grid spacing in both directions.
     theta_phi = surface_utils.make_theta_phi_grid(
-        n_theta=n_poloidal_points,
-        n_phi=n_toroidal_points,
-        phi_upper_bound=phi_upper_bound,
-        include_endpoints=True,
+        n_theta=2 * (n_poloidal_points - 1),
+        n_phi=4 * (n_toroidal_points - 1),
+        phi_upper_bound=2 * np.pi / equilibrium.n_field_periods,
     )
     # In a QI/QP configuration, the magnetic gradient scale length should scale
     # proportionally to (a A) / n_field_periods,
@@ -172,10 +171,8 @@ def _metrics_from_equilibrium(
     # We normalize by the number of field periods to make the metric independent of
     # the configuration number of field periods.
     minimum_normalized_magnetic_gradient_scale_length = (
-        np.min(
-            magnetics_utils.normalized_magnetic_gradient_scale_length(
-                equilibrium, theta_phi
-            )
+        magnetics_utils.minimum_normalized_magnetic_gradient_scale_length(
+            equilibrium, theta_phi
         )
         * equilibrium.n_field_periods
     )

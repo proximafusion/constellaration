@@ -122,6 +122,9 @@ def test_reference_metrics(name):
         assert actual_values.pop(key) == pytest.approx(
             expected_values.pop(key), abs=1e-3
         )
+    # Newton refinement can lower the legacy sampled minimum.
+    key = "minimum_normalized_magnetic_gradient_scale_length"
+    assert 0 < actual_values.pop(key) <= expected_values.pop(key) * (1 + 3e-5)
     assert actual_values == pytest.approx(expected_values, rel=3e-5, abs=1e-8)
 
 
