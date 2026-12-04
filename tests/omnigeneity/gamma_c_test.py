@@ -5,6 +5,7 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pydantic
 import pytest
 from vmecpp import enable_x64  # pyright: ignore[reportAttributeAccessIssue]
 
@@ -73,13 +74,18 @@ def test_soft_well_geometry_blends_two_equal_minima():
         )
 
 
+@pytest.mark.parametrize("surfaces", [(), (0.0,), (1.01,), (float("nan"),)])
+def test_gamma_c_settings_reject_invalid_surface_labels(surfaces):
+    with pytest.raises(pydantic.ValidationError, match="gamma_c_surfaces"):
+        gamma_c.GammaCSettings(gamma_c_surfaces=surfaces)
+
+
 def test_pinned_nemov_gamma_c():
     path = Path(__file__).parents[1] / "metrics_references" / "boundary_2" / "wout.nc"
     wout = vmec_utils.vmecppwout_from_wout(vmec_utils.VmecppWOut.from_wout_file(path))
     with enable_x64(True):
-        with pytest.raises(ValueError, match="surface labels"):
-            gamma_c.make_gamma_c(wout, [1.01])
-        s, metric = gamma_c.make_gamma_c(wout, [0.25, 0.5, 0.75, 1.0])
+        settings = gamma_c.GammaCSettings(gamma_c_surfaces=(0.25, 0.5, 0.75, 1.0))
+        s, metric = gamma_c.make_gamma_c(wout, settings)
         profile = metric(wout)
         # Fold the PEST map at theta = phi = 0, where Newton would otherwise
         # accept the exact root without noticing its negative Jacobian.

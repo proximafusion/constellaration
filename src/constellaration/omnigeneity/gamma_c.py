@@ -6,8 +6,8 @@ complete wells; a well entering or leaving a finite trace can cause a jump.
 """
 
 import math
-from collections.abc import Callable, Sequence
-from typing import cast
+from collections.abc import Callable
+from typing import Annotated, cast
 
 import jax
 import jax.numpy as jnp
@@ -20,7 +20,12 @@ _EXTREMA_RTOL = 1e-4
 
 
 class GammaCSettings(pydantic.BaseModel, frozen=True):
-    """Low-resolution trace and quadrature for the confinement proxy."""
+    """Flux surfaces, trace resolution and quadrature for the confinement proxy."""
+
+    gamma_c_surfaces: tuple[
+        Annotated[float, pydantic.Field(gt=0, le=1)], ...
+    ] = pydantic.Field(default=(0.25,), min_length=1)
+    """Normalized toroidal-flux surface labels in (0, 1]."""
 
     n_field_lines: int = pydantic.Field(default=32, ge=1)
     n_toroidal_transits: int = pydantic.Field(default=1, ge=1)
@@ -34,13 +39,12 @@ class GammaCSettings(pydantic.BaseModel, frozen=True):
 
 def make_gamma_c(
     equilibrium: vmec_utils.VmecppWOut,
-    surfaces: Sequence[float],
     settings: GammaCSettings = GammaCSettings(),
 ) -> tuple[np.ndarray, Callable[[vmec_utils.VmecppWOut], jax.Array]]:
     """Prepare a float64 JIT/grad-ready VMEC wout → Nemov Γ_c profile.
 
-    Returns ``(s, evaluate)`` where ``s`` is normalized toroidal flux. Use
-    surfaces in 0 < s <= 1 and pass wouts with the same mode layout and radial grid.
+    Returns ``(s, evaluate)`` for the normalized toroidal-flux labels in
+    ``settings.gamma_c_surfaces``. Pass wouts with the same mode layout and radial grid.
     At the edge, half-grid quantities use one-sided cubic extrapolation.
     Soft extrema use a relative field tolerance of 1e-4. Changes in complete
     bounce-well topology remain nonsmooth. Evaluate with JAX x64 enabled.
@@ -56,9 +60,7 @@ def make_gamma_c(
         raise NotImplementedError("Nemov Gamma_c requires stellarator symmetry")
     if equilibrium.ns < 5:
         raise ValueError("Nemov Gamma_c needs at least five VMEC radial points")
-    s = np.asarray(surfaces, dtype=float)
-    if s.ndim != 1 or not s.size or not np.all((0 < s) & (s <= 1)):
-        raise ValueError("Nemov Gamma_c needs nonempty surface labels in (0, 1]")
+    s = np.asarray(settings.gamma_c_surfaces)
     alpha = jnp.linspace(0, 2 * jnp.pi, settings.n_field_lines, endpoint=False)
     n_intervals = settings.n_toroidal_transits * settings.n_toroidal_points
     phi = jnp.linspace(0, 2 * jnp.pi * settings.n_toroidal_transits, n_intervals + 1)

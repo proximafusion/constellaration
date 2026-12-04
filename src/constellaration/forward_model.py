@@ -61,8 +61,6 @@ class ConstellarationSettings(pydantic.BaseModel):
     )
     qi_settings: qi.QISettings | None = qi.QISettings()
     gamma_c_settings: gamma_c.GammaCSettings | None = None
-    gamma_c_surfaces: tuple[float, ...] = (0.25,)
-    """Normalized toroidal-flux surfaces over which to average Nemov Γ_c."""
     turbulent_settings: (
         turbulent_transport.IdealMHDTurbulentTransportMetricsSettings | None
     ) = turbulent_transport.IdealMHDTurbulentTransportMetricsSettings(
@@ -253,9 +251,7 @@ def _prepare_boozer_transform(equilibrium, settings):
 def _prepare_gamma_c(equilibrium, settings):
     if settings.gamma_c_settings is None:
         return None
-    return gamma_c.make_gamma_c(
-        equilibrium, settings.gamma_c_surfaces, settings.gamma_c_settings
-    )[1]
+    return gamma_c.make_gamma_c(equilibrium, settings.gamma_c_settings)[1]
 
 
 def _boozer_fields(equilibrium):
