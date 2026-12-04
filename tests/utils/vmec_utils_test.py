@@ -101,6 +101,18 @@ def finite_beta_input():
     return vmec_utils.build_vmecpp_indata(mhd, boundary, settings)
 
 
+def test_very_low_fidelity_multigrid_schedule():
+    boundary, mhd, _ = reference_inputs("finite_beta")
+    resolution = vmec_settings.create_vmec_settings_from_preset(
+        boundary, vmec_settings.VmecPresetSettings(fidelity="very_low_fidelity")
+    )
+    template = vmec_utils.build_vmecpp_indata(mhd, boundary, resolution)
+    np.testing.assert_array_equal(template.ns_array, [25, 51])
+    np.testing.assert_array_equal(template.ftol_array, [1e-17, 1e-11])
+    np.testing.assert_array_equal(template.niter_array, [2000, 20000])
+    assert template.delt == 0.7
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_solved_equilibrium_against_pinned_wout(name):
     boundary, mhd, settings = reference_inputs(name)

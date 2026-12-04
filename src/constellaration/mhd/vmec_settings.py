@@ -282,7 +282,7 @@ def vmec_settings_very_low_fidelity_fixed_boundary(
                 n_flux_surfaces=25, force_tolerance=1e-17, n_max_iterations=2000
             ),
             VmecMultiGridStep(
-                n_flux_surfaces=71, force_tolerance=1e-9, n_max_iterations=20000
+                n_flux_surfaces=51, force_tolerance=1e-11, n_max_iterations=20000
             ),
         ],
         time_step=0.7,
