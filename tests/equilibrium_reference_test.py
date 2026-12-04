@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+import vmecpp
 
 from constellaration import forward_model, initial_guess
 from constellaration.boozer import boozer
@@ -93,6 +94,7 @@ def regenerate():
 
 
 @pytest.mark.parametrize("name", NAMES)
+@vmecpp.enable_x64(True)
 def test_reference_metrics(name):
     root = REFERENCES / name
     expected = forward_model.ConstellarationMetrics.model_validate_json(
@@ -111,6 +113,15 @@ def test_reference_metrics(name):
     # Continuous section quadrature replaces the legacy polygon fit.
     key = "max_elongation"
     assert actual_values.pop(key) == pytest.approx(expected_values.pop(key), rel=0.045)
+    # Log-mean-exp extrema approximate the legacy sampled extrema from inside.
+    for key in (
+        "axis_magnetic_mirror_ratio",
+        "edge_magnetic_mirror_ratio",
+        "magnetic_mirror_ratio_well",
+    ):
+        assert actual_values.pop(key) == pytest.approx(
+            expected_values.pop(key), abs=1e-3
+        )
     assert actual_values == pytest.approx(expected_values, rel=3e-5, abs=1e-8)
 
 

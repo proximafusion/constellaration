@@ -1,8 +1,18 @@
+import json
+
+import jax.numpy as jnp
 import numpy as np
 import pytest
+import vmecpp
 
 from constellaration import forward_model, initial_guess
 from constellaration.mhd import ideal_mhd_parameters, magnetics_utils, vmec_utils
+from tests.equilibrium_reference_test import NAMES, REFERENCES
+from tests.utils.vmec_utils_test import (
+    assert_directional_derivative,
+    pinned_case,
+    resolved_case,
+)
 
 
 def test_mercier_softmin():
@@ -18,9 +28,9 @@ def test_mercier_softmin():
     assert value is not None
     assert value < 0
     equilibrium.DMerc[1] = np.nan
-    assert (
-        magnetics_utils.minimum_normalized_mercier_criterion(equilibrium, 1e-3) is None
-    )
+    value = magnetics_utils.minimum_normalized_mercier_criterion(equilibrium, 1e-3)
+    assert value is not None
+    assert np.isnan(float(value))
     with pytest.raises(ValueError, match="temperature"):
         magnetics_utils.minimum_normalized_mercier_criterion(equilibrium, 0)
 
@@ -33,7 +43,9 @@ def test_mirror_and_beta():
     )
     assert magnetics_utils.beta_peaking_factor(equilibrium) == pytest.approx(10 / 3)
     equilibrium.betatotal = 0
-    assert magnetics_utils.beta_peaking_factor(equilibrium) is None
+    peaking = magnetics_utils.beta_peaking_factor(equilibrium)
+    assert peaking is not None
+    assert np.isnan(float(peaking))
     equilibrium.betatotal = 0.03
     equilibrium.beta_vol = np.array([0.0, 0.09])
     assert magnetics_utils.beta_peaking_factor(equilibrium) is None
@@ -63,3 +75,88 @@ def test_metrics_from_real_vmec():
     value = metrics.minimum_normalized_mercier_criterion
     assert value is not None
     assert value <= np.min(interior)
+
+
+def _magnetic_values(equilibrium):
+    mirror = magnetics_utils.magnetic_mirror_ratio(equilibrium).values
+    axis, edge = mirror[0], mirror[-1]
+    mercier = magnetics_utils.minimum_normalized_mercier_criterion(equilibrium, 1e-3)
+    assert mercier is not None
+    return jnp.stack(
+        (
+            axis,
+            edge,
+            magnetics_utils.vacuum_well(equilibrium),
+            mercier,
+        )
+    )
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_magnetic_values(name):
+    with vmecpp.enable_x64(True):
+        equilibrium = vmec_utils.VmecppWOut.model_construct(**pinned_case(name)[2])
+        actual = _magnetic_values(equilibrium)
+    expected = json.loads((REFERENCES / name / "metrics.json").read_text())
+    hard_mirror = [
+        expected["axis_magnetic_mirror_ratio"],
+        expected["edge_magnetic_mirror_ratio"],
+    ]
+    np.testing.assert_array_less(actual[:2], hard_mirror)
+    np.testing.assert_allclose(actual[:2], hard_mirror, atol=1e-3, rtol=0)
+    np.testing.assert_allclose(
+        actual[2:],
+        [expected["vacuum_well"], expected["minimum_normalized_mercier_criterion"]],
+        rtol=1e-10,
+        atol=1e-11,
+    )
+
+
+@pytest.mark.parametrize("amplitude", [0.0, 2e-4])
+@vmecpp.enable_x64(True)
+def test_mirror_ratio_corrects_for_sample_count(amplitude):
+    # The sampled B/mean = 1 + amplitude*cos(phi) has symmetric deviations.
+    # Its normalized soft extrema are 1 +/- the log-mean-exp of the deviation.
+    temperature = 1e-4
+    phi = np.linspace(0, np.pi, 6)
+    expected = temperature * np.log(
+        np.exp(amplitude * np.cos(phi) / temperature).mean()
+    )
+    for scale in (0.25, 4.0):
+        equilibrium = vmec_utils.VmecppWOut.model_construct(
+            mpol=1,
+            ntor=1,
+            nfp=1,
+            lasym=False,
+            xm_nyq=np.array([0, 0]),
+            xn_nyq=np.array([0, 1]),
+            bmnc=scale * np.repeat([[1.0], [amplitude]], 3, axis=1),
+        )
+        actual = magnetics_utils.magnetic_mirror_ratio(equilibrium).values
+        np.testing.assert_allclose(actual, expected, atol=1e-14, rtol=0)
+
+
+def test_magnetic_mirror_ratio_rejects_asymmetric_fields():
+    equilibrium = vmec_utils.VmecppWOut.model_construct(lasym=True)
+    with pytest.raises(NotImplementedError, match="stellarator-symmetric"):
+        magnetics_utils.magnetic_mirror_ratio(equilibrium)
+
+
+def test_magnetic_gradients():
+    with resolved_case() as (template, family, modes):
+
+        def metric(t):
+            _, out = family(t)
+            return _magnetic_values(
+                vmec_utils.VmecppWOut.model_construct(
+                    _fields_set=None,
+                    **out,
+                    **modes,
+                    nfp=template.nfp,
+                    lasym=False,
+                    mpol=template.mpol,
+                    ntor=template.ntor,
+                )
+            )
+
+        assert_directional_derivative(metric)
