@@ -1,15 +1,18 @@
 import json
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 import vmecpp
 
 from constellaration import forward_model, initial_guess
+from constellaration.geometry import surface_utils
 from constellaration.mhd import ideal_mhd_parameters, magnetics_utils, vmec_utils
 from tests.equilibrium_reference_test import NAMES, REFERENCES
 from tests.utils.vmec_utils_test import (
     assert_directional_derivative,
+    grid,
     pinned_case,
     resolved_case,
 )
@@ -157,6 +160,73 @@ def test_magnetic_gradients():
                     mpol=template.mpol,
                     ntor=template.ntor,
                 )
+            )
+
+        assert_directional_derivative(metric)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_gradient_length_value(name):
+    with vmecpp.enable_x64(True):
+        equilibrium = vmec_utils.VmecppWOut.model_construct(**pinned_case(name)[2])
+        theta, phi = grid(equilibrium.mpol, equilibrium.ntor, equilibrium.nfp)
+        actual = (
+            magnetics_utils.normalized_magnetic_gradient_scale_length(
+                equilibrium, jnp.stack((theta, phi), axis=-1)
+            ).min()
+            * equilibrium.nfp
+        )
+    expected = json.loads((REFERENCES / name / "metrics.json").read_text())
+    np.testing.assert_allclose(
+        actual, expected["minimum_normalized_magnetic_gradient_scale_length"], rtol=1e-9
+    )
+
+
+def test_refined_minimum_of_quadratic():
+    def minimum(x):
+        center = jnp.array([x, -0.04])
+        seeds = jnp.array([[0.0, 0.0], [0.2, 0.0], [0.0, -0.2]])
+
+        def length(angles):
+            return 1.0 + 2 * x + jnp.sum((angles - center) ** 2)
+
+        return magnetics_utils._refined_minimum(length, seeds)
+
+    with vmecpp.enable_x64(True):
+        value, derivative = jax.jit(jax.value_and_grad(minimum))(0.06)
+    # The moving off-grid minimum has value 1 + 2*x and envelope derivative 2.
+    np.testing.assert_allclose(value, 1.12, rtol=1e-12)
+    np.testing.assert_allclose(derivative, 2.0, rtol=1e-12)
+
+
+@vmecpp.enable_x64(False)
+def test_refined_gradient_length_at_float32():
+    equilibrium = vmec_utils.VmecppWOut.model_construct(**pinned_case("boundary_1")[2])
+    theta, _ = grid(equilibrium.mpol, equilibrium.ntor, equilibrium.nfp)
+    ntheta, nphi = theta.shape
+    points = surface_utils.make_theta_phi_grid(
+        2 * (ntheta - 1), 4 * (nphi - 1), 2 * np.pi / equilibrium.nfp
+    )
+    length = magnetics_utils.minimum_normalized_magnetic_gradient_scale_length(
+        equilibrium, points
+    )
+    np.testing.assert_allclose(length * equilibrium.nfp, 6.04815812, rtol=2e-5)
+
+
+def test_gradient_length_derivative():
+    with resolved_case() as (template, family, modes):
+        theta, phi = grid(template.mpol, template.ntor, template.nfp)
+
+        def metric(t):
+            _, out = family(t)
+            return (
+                magnetics_utils.minimum_normalized_magnetic_gradient_scale_length(
+                    vmec_utils.VmecppWOut.model_construct(
+                        _fields_set=None, **out, **modes
+                    ),
+                    jnp.stack((theta, phi), axis=-1),
+                )
+                * template.nfp
             )
 
         assert_directional_derivative(metric)
