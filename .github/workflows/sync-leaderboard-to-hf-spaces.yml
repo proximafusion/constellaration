@@ -1,11 +1,5 @@
 name: Sync leaderboard to Hugging Face Spaces
 
-# The Space gets an allowlist of files (see `include`) and runs
-# hugging_face_competition/app.py on the gradio SDK, importing constellaration
-# from src/. Hugging Face reads Space config only from the root README's front
-# matter and installs from a root requirements.txt / packages.txt, so those are
-# generated here rather than kept in the repo.
-
 on:
   push:
     branches: [main]
@@ -32,27 +26,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # setuptools-scm needs the git history to compute the version.
           fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
+      - name: "Write the version file"
+        run: |
+          pip install setuptools-scm
+          python -m setuptools_scm --force-write-version-files
+
       - name: "Write the Space README, requirements.txt and packages.txt"
         run: |
           cp hugging_face_competition/space.leaderboard.md README.md
-          # The package's dependencies plus the leaderboard extra, not the
-          # package itself: the app imports it from src/.
           python .github/scripts/write_space_requirements.py
           # Build dependencies of the compiled dependencies (VMEC++, booz-xform).
           printf '%s\n' build-essential cmake libnetcdf-dev > packages.txt
-
-      - name: "Write the version file"
-        run: |
-          # __about__.py is gitignored, so hub-sync must include it by name.
-          pip install setuptools-scm
-          python -m setuptools_scm --force-write-version-files
 
       - uses: huggingface/hub-sync@fdffea8e04104d0bd4e3181c5feb3025f0433ff5 # v0.3.0
         name: "Update proxima-fusion/constellaration-bench-v2"
@@ -62,8 +52,6 @@ jobs:
           repo_type: space
           hf_token: ${{ secrets.HF_TOKEN }}
           hf_version: "2.4.0"
-          # Only what the Space runs: the generated README, requirements.txt and
-          # packages.txt, the constellaration package and the leaderboard app.
           include: |
             README.md
             requirements.txt
