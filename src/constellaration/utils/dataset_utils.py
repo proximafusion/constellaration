@@ -50,7 +50,7 @@ def boundary_to_dataset_row(
     metrics_data = None
 
     try:
-        metrics, _ = forward_model.forward_model(
+        metrics = forward_model.forward_model(
             boundary=boundary,
             ideal_mhd_parameters=ideal_mhd_parameters,
             settings=settings,

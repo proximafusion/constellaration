@@ -66,7 +66,14 @@ def regenerate():
                 fidelity="from_boundary_resolution"
             ),
         )
-        metrics, wout = forward_model.forward_model(boundary, mhd, settings)
+        wout = vmec_utils.run_vmec(
+            boundary,
+            mhd,
+            vmec_settings.create_vmec_settings_from_preset(
+                boundary, settings.vmec_preset_settings
+            ),
+        )
+        metrics = forward_model.metrics_from_equilibrium(wout, settings)
         assert settings.boozer_preset_settings is not None
         transform = boozer.run_boozer(
             wout,

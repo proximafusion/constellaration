@@ -69,7 +69,7 @@ def main():
         model = differentiable_forward_model.make_forward_model(
             design, forward_settings
         )
-        start, initial_constraints = problem.alm_objective_constraints(model(design)[0])
+        start, initial_constraints = problem.alm_objective_constraints(model(design))
         _, metrics = augmented_lagrangian_runner.run(design, options, problem)
         assert metrics is not None
         end, final_constraints = problem.alm_objective_constraints(metrics)

@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-import jax
 import jax.numpy as jnp
 from vmecpp import autodiff_wout
 
@@ -18,9 +17,7 @@ if TYPE_CHECKING:
 def make_forward_model(
     reference: "Design",
     settings: forward_model.ConstellarationSettings,
-) -> Callable[
-    ["Design"], tuple[forward_model.ConstellarationMetrics, dict[str, jax.Array]]
-]:
+) -> Callable[["Design"], forward_model.ConstellarationMetrics]:
     """Freeze VMEC resolution and quadrature; return a JIT/grad-ready callable.
 
     Use float64 and pass designs with the same mode layout, field periods and
@@ -82,9 +79,8 @@ def make_forward_model(
         pressure, flux = ideal_mhd_parameters_utils.design_pressure_and_flux(design)
         wout = solve(boundary, pressure, flux)
         equilibrium = vmec_utils.VmecppWOut.model_construct(**{**static, **wout})
-        metrics = forward_model._metrics_from_equilibrium(
+        return forward_model._metrics_from_equilibrium(
             equilibrium, settings, transform, gamma
         )
-        return metrics, wout
 
     return model

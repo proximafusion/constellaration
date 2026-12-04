@@ -58,7 +58,7 @@ def _compute_metrics(
     settings = forward_model.ConstellarationSettings.default_high_fidelity()
     out: list[forward_model.ConstellarationMetrics] = []
     for boundary in boundaries:
-        metrics, _ = forward_model.forward_model(boundary=boundary, settings=settings)
+        metrics = forward_model.forward_model(boundary=boundary, settings=settings)
         out.append(metrics)
     return out
 
