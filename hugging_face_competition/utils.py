@@ -6,24 +6,6 @@ import gradio as gr
 from about import API, results_repo, submissions_repo
 from huggingface_hub import hf_hub_download
 
-LINK_STYLE = (
-    "color: var(--link-text-color); "
-    "text-decoration: underline;text-decoration-style: dotted;"
-)
-
-
-def make_user_clickable(name):
-    link = f"https://huggingface.co/{name}"
-    return f'<a target="_blank" href="{link}" style="{LINK_STYLE}">{name}</a>'
-
-
-def make_boundary_clickable(filename):
-    link = (
-        "https://huggingface.co/datasets/proxima-fusion/"
-        f"constellaration-bench-results/blob/main/{filename}"
-    )
-    return f'<a target="_blank" href="{link}" style="{LINK_STYLE}">link</a>'
-
 
 def read_result_from_hub(filename):
     local_path = hf_hub_download(
