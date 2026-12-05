@@ -160,3 +160,14 @@ def test_empty_results_dataset_is_an_empty_board_without_warning(monkeypatch, ca
     assert frame.empty
     assert list(frame.columns) == app.LEADERBOARD_COLUMNS
     assert "HF_TOKEN" not in caplog.text
+
+
+@pytest.mark.usefixtures("fake_results")
+def test_submit_dropdown_lists_five_problems():
+    demo = app.gradio_interface()
+    dropdown = next(
+        b
+        for b in demo.blocks.values()
+        if isinstance(b, gr.Dropdown) and b.label == "Problem Type"
+    )
+    assert [value for _label, value in dropdown.choices] == about.PROBLEM_TYPES

@@ -32,9 +32,10 @@ def result_filenames() -> list[str]:
 
 
 def boundary_figure(result_filename: str) -> go.Figure:
-    """The boundary of one result, drawn as a 3D surface."""
+    """The boundary of one result, drawn as a 3D surface.
+
+    For mhd_stable, which takes a list of Designs, the first one is drawn.
+    """
     data = json.loads(Path(read_result_from_hub(result_filename)).read_text())
-    if data["problem_type"] == "mhd_stable":
-        raise gr.Error("Sorry this isn't implemented for mhd_stable submissions yet!")
     designs = load_designs(data["problem_type"], data["boundary_json"])
     return plot_surface(designs[0].boundary)

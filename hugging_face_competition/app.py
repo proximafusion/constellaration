@@ -164,10 +164,9 @@ def gradio_interface() -> gr.Blocks:
                 )
 
                 gr.Markdown(
-                    "For the `geometrical` and `simple_to_build`, the scores are "
-                    "bounded between 0.0 and 1.0, where 1.0 is the best possible "
-                    "score. For the `mhd_stable` multi-objective problem, the score "
-                    "is unbounded with a undefined maximum score."
+                    "Scores for `geometrical`, `simple_to_build`, `max_beta` and "
+                    "`simple_to_build_finite_beta` lie between 0 and 1, where 1 is "
+                    "best. The `mhd_stable` score is unbounded."
                 )
 
             with gr.TabItem("❔About", elem_id="boundary-benchmark-tab-table"):
@@ -191,6 +190,8 @@ def gradio_interface() -> gr.Blocks:
                     - **Geometrically optimized stellarators**
                     - **Simple-to-build quasi-isodynamic (QI) stellarators**
                     - **Multi-objective, MHD-stable QI stellarators**
+                    - **Maximum-beta QI stellarators**
+                    - **Simple-to-build finite-beta QI stellarators**
 
                     Participants are encouraged to build surrogate models, optimize
                     plasma boundaries, and explore differentiable design pipelines that
@@ -225,9 +226,16 @@ def gradio_interface() -> gr.Blocks:
             with gr.TabItem("✉️ Submit", elem_id="boundary-benchmark-tab-table"):
                 gr.Markdown(
                     """
-                # Plasma Boundary Evaluation Submission
-                Upload your plasma boundary JSON and select the problem type to get your
+                # Design Evaluation Submission
+                Upload your Design JSON and select the problem type to get your
                 score.
+
+                A submission is a Design: `{"boundary": {...}, "pressure": {...}}`.
+                For `geometrical` and `simple_to_build`, submit one Design without
+                `pressure` (vacuum); for `mhd_stable`, a JSON list of them.
+                `max_beta` and `simple_to_build_finite_beta` need a `pressure`
+                profile (`IntegratedBernsteinProfile`). See
+                [`problems.py`](https://github.com/proximafusion/constellaration/blob/main/src/constellaration/problems.py).
                 """
                 )
                 filename = gr.State(value=None)
@@ -245,7 +253,7 @@ def gradio_interface() -> gr.Blocks:
                             info="This will be displayed on the leaderboard.",
                         )
                     with gr.Column():
-                        boundary_file = gr.File(label="Boundary JSON File (.json)")
+                        boundary_file = gr.File(label="Design JSON file (.json)")
 
                 username_input.change(
                     fn=lambda x: x if x.strip() else None,
