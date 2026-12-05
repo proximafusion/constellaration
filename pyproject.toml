@@ -78,6 +78,11 @@ fallback-version = "0.0.0"
 [tool.hatch.build.hooks.vcs]
 version-file = "src/constellaration/__about__.py"
 
+# Read by `python -m setuptools_scm --force-write-version-files` (the sync
+# workflow). It does not read the hatch settings above.
+[tool.setuptools_scm]
+version_file = "src/constellaration/__about__.py"
+
 [project.optional-dependencies]
 test = ["pytest"]
 lint = ["pre-commit"]
