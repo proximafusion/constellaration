@@ -108,14 +108,14 @@ def gradio_interface() -> gr.Blocks:
         gr.HTML(
             header_html(
                 "ConStellaration",
-                "Leaderboard",
+                "Leaderboard V2",
                 logo_url="https://huggingface.co/proxima-fusion",
                 links=HEADER_LINKS,
             )
         )
         with gr.Tabs(elem_classes="tab-buttons"):
             with gr.TabItem("🚀 Leaderboard", elem_id="boundary-benchmark-tab-table"):
-                gr.Markdown("# Boundary Design Leaderboard")
+                gr.Markdown("# Boundary Design Leaderboard V2")
 
                 Leaderboard(
                     value=get_leaderboard(),
@@ -145,8 +145,9 @@ def gradio_interface() -> gr.Blocks:
                     f"""
                     ## About This Challenge
 
-                    **Welcome to the ConStellaration Leaderboard**, a community-driven
-                    effort to accelerate fusion energy research using machine learning.
+                    **Welcome to the ConStellaration Leaderboard V2**, a
+                    community-driven effort to accelerate fusion energy research
+                    using machine learning.
 
                     In collaboration with [Proxima
                     Fusion](https://www.proximafusion.com/), we're inviting the ML and
@@ -174,7 +175,7 @@ def gradio_interface() -> gr.Blocks:
 
                     ### How to Participate
 
-                    - Clone the [ConStellaration dataset]({DATASET_URL})
+                    - Clone the [ConStellaration V2 dataset]({DATASET_URL})
                     - Build or train your model on the provided QI equilibria
                     - Submit your predicted boundaries and results here to benchmark
                       against others
