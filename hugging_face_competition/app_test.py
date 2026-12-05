@@ -49,3 +49,54 @@ def test_requires_gradio_6():
 def test_interface_builds_and_keeps_admin_endpoint():
     demo = app.gradio_interface()
     assert "/admin_evaluate" in demo.get_api_info()["named_endpoints"]
+
+
+@pytest.mark.usefixtures("fake_results")
+def test_get_leaderboard_columns_and_hides_test_user():
+    frame = app.get_leaderboard()
+    assert list(frame.columns) == [
+        "submission time",
+        "problem type",
+        "user",
+        "score",
+        "full results",
+    ]
+    assert not frame["user"].str.contains(">test<").any()
+
+
+@pytest.mark.usefixtures("fake_results")
+def test_interface_publishes_leaderboard_endpoint():
+    demo = app.gradio_interface()
+    assert "/leaderboard" in demo.get_api_info()["named_endpoints"]
+
+
+def test_interface_builds_with_only_test_rows(fake_results):
+    fake_results[:] = [r for r in fake_results if r["user"] == "test"]
+    app.gradio_interface()
+
+
+def _leaderboard_view(demo):
+    return next(
+        fn.fn
+        for fn in demo.fns.values()
+        if fn.api_name == "leaderboard" and fn.fn is not None
+    )
+
+
+def test_refresh_keeps_filters(fake_results):
+    demo = app.gradio_interface()
+    view = _leaderboard_view(demo)
+    columns = ["submission time", "problem type", "user", "score", "full results"]
+    fake_results.append(
+        {
+            "submission_time": "2025-06-04 10:00:00",
+            "problem_type": "geometrical",
+            "user": "alice",
+            "score": 0.95,
+            "result_filename": "a2_results.json",
+        }
+    )
+    update, _csv = view(columns, "alice", ["geometrical"])
+    shown = update["value"].data
+    assert len(shown) == 2
+    assert set(shown["problem type"]) == {"geometrical"}
