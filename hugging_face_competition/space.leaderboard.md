@@ -3,7 +3,10 @@ title: ConStellaration Design Leaderboard V2
 emoji: 🔋
 colorFrom: purple
 colorTo: green
-sdk: docker
+sdk: gradio
+sdk_version: 6.33.0
+python_version: "3.12"
+app_file: hugging_face_competition/app.py
 pinned: false
 hf_oauth: true
 hf_oauth_expiration_minutes: 480
@@ -12,15 +15,23 @@ hf_oauth_scopes:
   - write-repos
   - manage-repos
   - inference-api
+datasets:
+  - proxima-fusion/constellaration
+  - proxima-fusion/constellaration-bench-v2-requests
+  - proxima-fusion/constellaration-bench-v2-results
 ---
 
-Check out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference
+# ConStellaration Leaderboard
+
+This file is the Space's README: the sync workflow copies it to the root
+`README.md` of the Space. Edit it here, not on the Hub.
 
 ## Layout
 
-The Space runs `python app.py` from this directory. `app.py` builds the page
-and wires the tabs; submission and scoring live in `submit.py`, `evaluation.py`
-and `utils.py`.
+The Space runs `hugging_face_competition/app.py` from the repository root on
+the gradio SDK, and imports `constellaration` from `src/` (it is not
+installed). `app.py` builds the page and wires the tabs; submission and
+scoring live in `submit.py`, `evaluation.py` and `utils.py`.
 
 - `leaderboard/display/`: the leaderboard table (`leaderboard.py`, a local
   replacement for `gradio-leaderboard`), the Proxima Fusion theme and header

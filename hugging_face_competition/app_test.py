@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import app
 import datasets
 import gradio as gr
@@ -107,3 +109,10 @@ def test_interface_builds_with_no_rows(monkeypatch):
     empty = datasets.Dataset.from_pandas(pd.DataFrame(columns=pd.Index(columns)))
     monkeypatch.setattr(app, "load_dataset", lambda *_a, **_k: empty)
     app.gradio_interface()
+
+
+def test_constellaration_is_imported_from_src():
+    import constellaration
+
+    src = Path(app.__file__).resolve().parent.parent / "src"
+    assert Path(constellaration.__file__).resolve().is_relative_to(src)

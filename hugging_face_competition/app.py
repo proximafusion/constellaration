@@ -1,6 +1,17 @@
+# ruff: noqa: E402
+# isort: off
+import sys
+from pathlib import Path
+
+# The Space doesn't install constellaration; it runs this file from the repo
+# root, so import the package from src/.
+SRC = str(Path(__file__).resolve().parent.parent / "src")
+if SRC not in sys.path:
+    sys.path.insert(0, SRC)
+
+# isort: on
 import json
 import threading
-from pathlib import Path
 from typing import cast
 
 import gradio as gr

@@ -73,6 +73,7 @@ Source = "https://github.com/proximafusion/constellaration"
 
 [tool.hatch.version]
 source = "vcs"
+fallback-version = "0.0.0"
 
 [tool.hatch.build.hooks.vcs]
 version-file = "src/constellaration/__about__.py"
@@ -94,7 +95,7 @@ extra-dependencies = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "hugging_face_competition"]
+testpaths = ["tests", "hugging_face_competition", ".github/scripts"]
 python_files = ["test_*.py", "*_test.py", "*_tests.py"]
 
 [tool.hatch.build]
