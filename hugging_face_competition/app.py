@@ -7,14 +7,14 @@ import gradio as gr
 import pandas as pd
 from about import PROBLEM_TYPES, results_repo
 from datasets import load_dataset
-from evaluation import evaluate_problem, load_boundary
+from evaluation import evaluate_problem
 from huggingface_hub import HfApi
 from leaderboard.display.formatting import make_results_link, make_user_link
 from leaderboard.display.leaderboard import ColumnFilter, Leaderboard, SelectColumns
 from leaderboard.display.theme import CSS, THEME, header_html
+from leaderboard.explore.tab import explore_tab
 from submit import submit_boundary
-from utils import read_result_from_hub, read_submission_from_hub, write_results
-from visualize import make_visual
+from utils import read_submission_from_hub, write_results
 
 
 def evaluate_boundary(filename):
@@ -189,44 +189,7 @@ def gradio_interface() -> gr.Blocks:
                 # dropdown = gr.Dropdown(choices=filenames, label="Choose a file")
                 # plot_output = gr.Plot()
 
-            with gr.TabItem("🔍 Visualize", elem_id="boundary-benchmark-tab-table"):
-                ds = load_dataset(
-                    results_repo, split="train", download_mode="force_redownload"
-                )
-                full_df = pd.DataFrame(ds)
-                filenames = full_df["result_filename"].to_list()
-                with gr.Row():
-                    with gr.Column():
-                        dropdown = gr.Dropdown(
-                            choices=filenames,
-                            label="Choose a leaderboard entry",
-                            value=filenames[0],
-                        )
-                        rld_btn = gr.Button(value="Reload")
-
-                    with gr.Column():
-                        plot = gr.Plot()
-
-                def get_boundary_vis(selected_file):
-                    local_path = read_result_from_hub(selected_file)
-                    with Path(local_path).open("r") as f:
-                        raw = f.read()
-                        data_dict = json.loads(raw)
-                        boundary_json = data_dict["boundary_json"]
-
-                    if data_dict["problem_type"] == "mhd_stable":
-                        raise gr.Error(
-                            "Sorry this isn't implemented for mhd_stable "
-                            "submissions yet!"
-                        )
-                    else:
-                        boundary = load_boundary(boundary_json)
-
-                    vis = make_visual(boundary)
-                    return vis
-
-                demo.load(get_boundary_vis, dropdown, plot)
-                rld_btn.click(get_boundary_vis, dropdown, plot)
+            explore_tab()
 
             with gr.TabItem("✉️ Submit", elem_id="boundary-benchmark-tab-table"):
                 gr.Markdown(

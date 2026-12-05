@@ -100,3 +100,10 @@ def test_refresh_keeps_filters(fake_results):
     shown = update["value"].data
     assert len(shown) == 2
     assert set(shown["problem type"]) == {"geometrical"}
+
+
+def test_interface_builds_with_no_rows(monkeypatch):
+    columns = ["submission_time", "problem_type", "user", "score", "result_filename"]
+    empty = datasets.Dataset.from_pandas(pd.DataFrame(columns=pd.Index(columns)))
+    monkeypatch.setattr(app, "load_dataset", lambda *_a, **_k: empty)
+    app.gradio_interface()
