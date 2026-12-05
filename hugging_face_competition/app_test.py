@@ -170,3 +170,15 @@ def test_submit_dropdown_lists_five_problems():
         if isinstance(b, gr.Dropdown) and b.label == "Problem Type"
     )
     assert [value for _label, value in dropdown.choices] == about.PROBLEM_TYPES
+
+
+def test_get_leaderboard_reads_results_under_dev_versions(tmp_path, monkeypatch):
+    """A `.dev` version directory must not turn the results into a dev split."""
+    folder = tmp_path / "geometrical" / "0.4.1.dev40_gebb9fdba1"
+    folder.mkdir(parents=True)
+    (folder / "2025-06-01T10-00-00_alice_eval0.json").write_text(
+        pd.DataFrame([ROWS[0]]).to_json(orient="records", lines=True)
+    )
+    monkeypatch.setattr(app, "results_repo", str(tmp_path))
+    frame = app.get_leaderboard()
+    assert list(frame["user"].str.contains("alice")) == [True]
