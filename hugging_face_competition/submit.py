@@ -1,7 +1,7 @@
 import json
 import pathlib
 import tempfile
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import BinaryIO
 
 import gradio as gr
@@ -35,7 +35,8 @@ def submit_boundary(
         raise gr.Error("The file is not UTF-8 text.") from e
     except ValueError as e:
         raise gr.Error(str(e)) from e
-    timestamp = datetime.utcnow().isoformat()
+    # Naive UTC, as `utcnow()` gave: the timestamp is part of the file name.
+    timestamp = datetime.now(UTC).replace(tzinfo=None).isoformat()
 
     with (
         path_obj.open("rb") as f_in,
