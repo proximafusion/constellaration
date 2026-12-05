@@ -7,7 +7,10 @@ HERE = str(Path(__file__).resolve().parent)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+from functools import partial  # noqa: E402
+
 import pytest  # noqa: E402
+from queue_hub import Conflict, Hub  # noqa: E402
 
 
 def build_record(
@@ -39,3 +42,50 @@ def build_record(
 @pytest.fixture
 def make_record():
     return build_record
+
+
+def memory_head(state: dict) -> str:
+    return state["sha"]
+
+
+def memory_read(state: dict, sha: str) -> dict[str, dict]:  # noqa: ARG001
+    return {path: dict(record) for path, record in state["files"].items()}
+
+
+def _apply(state: dict, files: dict[str, dict], message: str) -> str:
+    state["files"].update({path: dict(record) for path, record in files.items()})
+    state["messages"].append(message)
+    state["sha"] = str(int(state["sha"]) + 1)
+    return state["sha"]
+
+
+def memory_commit(
+    state: dict, files: dict[str, dict], parent: str, message: str
+) -> str:
+    """Commit iff `parent` is head. Pending `conflicts` (files dicts) are
+    applied first as foreign commits, making this commit conflict."""
+    if state.get("always_conflict"):
+        raise Conflict("always conflicting")
+    if state["conflicts"]:
+        _apply(state, state["conflicts"].pop(0), "concurrent")
+    if parent != state["sha"]:
+        raise Conflict(f"{parent} is not head {state['sha']}")
+    return _apply(state, files, message)
+
+
+def memory_hub(state: dict) -> Hub:
+    return Hub(
+        head=partial(memory_head, state),
+        read=partial(memory_read, state),
+        commit=partial(memory_commit, state),
+    )
+
+
+@pytest.fixture
+def hub_state() -> dict:
+    return {"sha": "0", "files": {}, "conflicts": [], "messages": []}
+
+
+@pytest.fixture
+def hub(hub_state) -> Hub:
+    return memory_hub(hub_state)
