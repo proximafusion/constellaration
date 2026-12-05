@@ -1,13 +1,40 @@
+from functools import partial
+from operator import itemgetter
 from pathlib import Path
 
 import about
 import app
 import datasets
 import gradio as gr
+import gradio.oauth
 import pandas as pd
 import pytest
 from datasets.data_files import EmptyDatasetError
 from datasets.exceptions import DatasetNotFoundError
+from queue_store import FINISHED, PENDING, QUEUED
+from worker import new_status
+
+MOCK_OAUTH_INFO = {
+    "access_token": "mock-oauth-token",
+    "token_type": "bearer",
+    "expires_in": 3600,
+    "scope": "openid profile",
+    "userinfo": {"preferred_username": "alice", "name": "Alice"},
+}
+
+
+def mock_oauth_info() -> dict:
+    return MOCK_OAUTH_INFO
+
+
+@pytest.fixture(autouse=True)
+def no_hf_login(monkeypatch):
+    """Outside a Space, gradio mocks OAuth with the machine's HF login.
+
+    CI has no login, so give gradio a fixed profile instead.
+    """
+    monkeypatch.setattr(gradio.oauth, "_get_mocked_oauth_info", mock_oauth_info)
+
 
 ROWS = [
     {
@@ -170,6 +197,118 @@ def test_submit_dropdown_lists_five_problems():
         if isinstance(b, gr.Dropdown) and b.label == "Problem Type"
     )
     assert [value for _label, value in dropdown.choices] == about.PROBLEM_TYPES
+
+
+REQUEUE_BASE = {
+    "user": "alice",
+    "problem_type": "geometrical",
+    "submission_time": "2025-01-01T00:00:00",
+    "promoted_at": "x",
+    "started_at": "x",
+    "finished_at": "x",
+    "error": "x",
+    "worker_id": "w",
+    "claim_id": "c",
+    "evaluation": 0,
+}
+
+
+def test_requeue_resets_fields_and_ignores_limit(hub, hub_state):
+    hub_state["files"]["done.json"] = {**REQUEUE_BASE, "status": FINISHED}
+    for i in range(about.MAX_EVAL_PER_PROBLEM):
+        hub_state["files"][f"p{i}.json"] = {**REQUEUE_BASE, "status": PENDING}
+    assert app.requeue("done.json", hub, {}) == "Requeued done.json"
+    record = hub_state["files"]["done.json"]
+    assert record["status"] == QUEUED
+    assert record["evaluation"] == 1
+    assert record["submission_time"] == "2025-01-01T00:00:00"
+    for key in ("promoted_at", "started_at", "finished_at", "error"):
+        assert record[key] is None
+    assert record["worker_id"] is None
+    assert record["claim_id"] is None
+    assert hub_state["messages"] == ["Requeue done.json"]
+
+
+def test_requeue_missing_submission_is_an_error(hub, hub_state):
+    with pytest.raises(gr.Error):
+        app.requeue("nope.json", hub, {})
+    assert hub_state["files"] == {}
+
+
+def test_requeue_busy_queue_is_an_error(hub, hub_state):
+    hub_state["files"]["done.json"] = {**REQUEUE_BASE, "status": FINISHED}
+    hub_state["always_conflict"] = True
+    with pytest.raises(gr.Error, match="busy"):
+        app.requeue("done.json", hub, {})
+
+
+@pytest.mark.usefixtures("fake_results")
+def test_interface_has_login_and_no_username_box():
+    demo = app.gradio_interface()
+    blocks = list(demo.blocks.values())
+    assert any(isinstance(b, gr.LoginButton) for b in blocks)
+    assert not any(isinstance(b, gr.Textbox) and b.label == "Username" for b in blocks)
+
+
+def test_submit_chain_does_not_evaluate():
+    assert not hasattr(app, "evaluate_boundary")
+    assert "evaluate_boundary" not in Path(app.__file__).read_text()
+
+
+def test_runner_role_builds_status_page():
+    status = new_status()
+    demo = app.runner_interface(status)
+    text = app.runner_status_markdown(status)
+    assert isinstance(demo, gr.Blocks)
+    assert "Last evaluated" in text
+
+
+def counting_read(reads: list, read, sha: str) -> dict[str, dict]:
+    reads.append(sha)
+    return read(sha)
+
+
+def test_snapshot_is_cached_for_30_seconds(hub):
+    reads: list = []
+    counted = hub._replace(read=partial(counting_read, reads, hub.read))
+    clock = iter([1000.0, 1000.0, 1031.0])
+    cache: dict = {}
+    snapshot = partial(app.queue_snapshot, cache, partial(itemgetter(0), [counted]))
+    snapshot(partial(next, clock))
+    snapshot(partial(next, clock))
+    assert len(reads) == 1
+    snapshot(partial(next, clock))
+    assert len(reads) == 2
+
+
+def test_requeue_clears_snapshot_cache(hub, hub_state):
+    hub_state["files"]["done.json"] = {"status": "FINISHED", "evaluation": 0}
+    cache = {"snapshot": (0.0, {})}
+    app.requeue("done.json", hub, cache)
+    assert cache == {}
+
+
+def returns_queued(*_args) -> str:
+    return "queued"
+
+
+def raises_gr_error(*_args):
+    raise gr.Error("no")
+
+
+def test_submit_clears_snapshot_cache(monkeypatch):
+    monkeypatch.setattr(app, "submit_boundary", returns_queued)
+    cache = {"snapshot": (0.0, {})}
+    app.submit("geometrical", None, None, cache)
+    assert cache == {}
+
+
+def test_failed_submit_keeps_snapshot_cache(monkeypatch):
+    monkeypatch.setattr(app, "submit_boundary", raises_gr_error)
+    cache = {"snapshot": (0.0, {})}
+    with pytest.raises(gr.Error):
+        app.submit("geometrical", None, None, cache)
+    assert "snapshot" in cache
 
 
 def test_get_leaderboard_reads_results_under_dev_versions(tmp_path, monkeypatch):
