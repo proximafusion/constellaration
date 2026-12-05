@@ -28,7 +28,7 @@ def read_submission_from_hub(filename):
 def write_results(record, result):
     record.update(result)
     record["result_filename"] = (
-        record["submission_filename"].rstrip(".json") + "_results.json"
+        record["submission_filename"].removesuffix(".json") + "_results.json"
     )
     print(record["result_filename"])
     record["evaluated"] = True
