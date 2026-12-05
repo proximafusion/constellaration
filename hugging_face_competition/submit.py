@@ -2,14 +2,15 @@ import json
 import pathlib
 import tempfile
 from datetime import datetime
-from typing import BinaryIO, Literal
+from typing import BinaryIO
 
 import gradio as gr
 from about import API, requests_repo
+from evaluation import check_submission
 
 
 def submit_boundary(
-    problem_type: Literal["geometrical", "simple_to_build", "mhd_stable"],
+    problem_type: str,
     boundary_file: BinaryIO,
     user_state,
 ) -> tuple[str, pathlib.Path]:
@@ -27,6 +28,13 @@ def submit_boundary(
         raise gr.Error("Uploaded file object does not have a valid file path.")
 
     path_obj = pathlib.Path(file_path)
+    # Reject a bad file here, before anything is uploaded.
+    try:
+        check_submission(problem_type, path_obj.read_bytes().decode("utf-8"))
+    except UnicodeDecodeError as e:
+        raise gr.Error("The file is not UTF-8 text.") from e
+    except ValueError as e:
+        raise gr.Error(str(e)) from e
     timestamp = datetime.utcnow().isoformat()
 
     with (
