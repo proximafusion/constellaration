@@ -1,10 +1,13 @@
 from pathlib import Path
 
+import about
 import app
 import datasets
 import gradio as gr
 import pandas as pd
 import pytest
+from datasets.data_files import EmptyDatasetError
+from datasets.exceptions import DatasetNotFoundError
 
 ROWS = [
     {
@@ -116,3 +119,44 @@ def test_constellaration_is_imported_from_src():
 
     src = Path(app.__file__).resolve().parent.parent / "src"
     assert Path(constellaration.__file__).resolve().is_relative_to(src)
+
+
+
+@pytest.fixture
+def missing_results(monkeypatch):
+    def missing(*_a, **_k):
+        raise DatasetNotFoundError("no such dataset")
+
+    monkeypatch.setattr(app, "load_dataset", missing)
+
+
+@pytest.mark.usefixtures("missing_results")
+def test_get_leaderboard_empty_when_results_dataset_missing():
+    frame = app.get_leaderboard()
+    assert list(frame.columns) == app.LEADERBOARD_COLUMNS
+    assert frame.empty
+
+
+@pytest.mark.usefixtures("missing_results")
+def test_interface_builds_when_results_dataset_missing():
+    app.gradio_interface()
+
+
+@pytest.mark.usefixtures("missing_results")
+def test_missing_results_dataset_logs_access_warning(caplog):
+    with caplog.at_level("WARNING"):
+        app.get_leaderboard()
+    assert about.results_repo in caplog.text
+    assert "HF_TOKEN" in caplog.text
+
+
+def test_empty_results_dataset_is_an_empty_board_without_warning(monkeypatch, caplog):
+    def empty(*_a, **_k):
+        raise EmptyDatasetError("no data files")
+
+    monkeypatch.setattr(app, "load_dataset", empty)
+    with caplog.at_level("WARNING"):
+        frame = app.get_leaderboard()
+    assert frame.empty
+    assert list(frame.columns) == app.LEADERBOARD_COLUMNS
+    assert "HF_TOKEN" not in caplog.text

@@ -11,6 +11,7 @@ if SRC not in sys.path:
 
 # isort: on
 import json
+import logging
 import threading
 from typing import cast
 
@@ -18,6 +19,8 @@ import gradio as gr
 import pandas as pd
 from about import PROBLEM_TYPES, results_repo
 from datasets import load_dataset
+from datasets.data_files import EmptyDatasetError
+from datasets.exceptions import DatasetNotFoundError
 from evaluation import evaluate_problem
 from huggingface_hub import HfApi
 from leaderboard.display.formatting import make_results_link, make_user_link
@@ -26,6 +29,8 @@ from leaderboard.display.theme import CSS, THEME, header_html
 from leaderboard.explore.tab import explore_tab
 from submit import submit_boundary
 from utils import read_submission_from_hub, write_results
+
+logger = logging.getLogger(__name__)
 
 
 def evaluate_boundary(filename):
@@ -92,9 +97,23 @@ HEADER_LINKS = [
 
 
 def get_leaderboard() -> pd.DataFrame:
-    ds = load_dataset(results_repo, split="train", download_mode="force_redownload")
+    try:
+        ds = load_dataset(results_repo, split="train", download_mode="force_redownload")
+    except EmptyDatasetError:
+        # The dataset exists but holds no results yet.
+        return pd.DataFrame(columns=pd.Index(LEADERBOARD_COLUMNS))
+    except (DatasetNotFoundError, FileNotFoundError):
+        # Missing, or private and HF_TOKEN can't read it: show an empty board.
+        logger.warning(
+            "Results dataset %s not found or not readable; check that HF_TOKEN "
+            "has read access to it. Showing an empty leaderboard.",
+            results_repo,
+        )
+        return pd.DataFrame(columns=pd.Index(LEADERBOARD_COLUMNS))
     # `to_pandas` keeps the columns of an empty dataset; `pd.DataFrame` doesn't.
     full_df = cast(pd.DataFrame, ds.to_pandas())
+    if "result_filename" not in full_df.columns:
+        return pd.DataFrame(columns=pd.Index(LEADERBOARD_COLUMNS))
     full_df["full results"] = (
         full_df["result_filename"]
         .apply(lambda x: make_results_link(results_repo, x))
