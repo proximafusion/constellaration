@@ -11,6 +11,7 @@ PROBLEM_TYPES = [
 ]
 FINITE_BETA_PROBLEMS = frozenset({"max_beta", "simple_to_build_finite_beta"})
 MULTI_DESIGN_PROBLEMS = frozenset({"mhd_stable"})
+MAX_EVAL_PER_PROBLEM = 5
 TOKEN = os.environ.get("HF_TOKEN")
 CACHE_PATH = os.getenv("HF_HOME", ".")
 API = HfApi(token=TOKEN)
