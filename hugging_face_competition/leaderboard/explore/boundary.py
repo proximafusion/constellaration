@@ -10,7 +10,7 @@ import plotly.graph_objects as go
 from about import results_repo
 from datasets import load_dataset
 from datasets.exceptions import DatasetNotFoundError
-from evaluation import load_boundary
+from evaluation import load_designs
 from utils import read_result_from_hub
 
 from constellaration.utils.visualization import plot_surface
@@ -36,4 +36,5 @@ def boundary_figure(result_filename: str) -> go.Figure:
     data = json.loads(Path(read_result_from_hub(result_filename)).read_text())
     if data["problem_type"] == "mhd_stable":
         raise gr.Error("Sorry this isn't implemented for mhd_stable submissions yet!")
-    return plot_surface(load_boundary(data["boundary_json"]))
+    designs = load_designs(data["problem_type"], data["boundary_json"])
+    return plot_surface(designs[0].boundary)

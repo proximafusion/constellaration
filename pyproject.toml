@@ -97,6 +97,8 @@ extra-dependencies = [
 [tool.pytest.ini_options]
 testpaths = ["tests", "hugging_face_competition", ".github/scripts"]
 python_files = ["test_*.py", "*_test.py", "*_tests.py"]
+markers = ["slow: runs the real forward model; deselected unless -m slow"]
+addopts = "-m 'not slow'"
 
 [tool.hatch.build]
 packages = ["src/constellaration"]
