@@ -4,6 +4,7 @@ import datasets
 import gradio as gr
 import pandas as pd
 import pytest
+from datasets.exceptions import DatasetNotFoundError
 from leaderboard.explore import boundary
 
 
@@ -60,3 +61,11 @@ def test_result_filenames_wraps_load_errors(monkeypatch):
     monkeypatch.setattr(boundary, "load_dataset", fail)
     with pytest.raises(gr.Error, match="Could not load results"):
         boundary.result_filenames()
+
+
+def test_result_filenames_empty_when_dataset_missing(monkeypatch):
+    def missing(*_a, **_k):
+        raise DatasetNotFoundError("no such dataset")
+
+    monkeypatch.setattr(boundary, "load_dataset", missing)
+    assert boundary.result_filenames() == []

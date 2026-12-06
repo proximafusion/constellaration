@@ -3,7 +3,7 @@ import pathlib
 import tempfile
 
 import gradio as gr
-from about import API, results_repo, submissions_repo
+from about import API, requests_repo, results_repo
 from huggingface_hub import hf_hub_download
 
 
@@ -18,7 +18,7 @@ def read_result_from_hub(filename):
 
 def read_submission_from_hub(filename):
     local_path = hf_hub_download(
-        repo_id=submissions_repo,
+        repo_id=requests_repo,
         repo_type="dataset",
         filename=filename,
     )

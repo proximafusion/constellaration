@@ -9,6 +9,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from about import results_repo
 from datasets import load_dataset
+from datasets.exceptions import DatasetNotFoundError
 from evaluation import load_boundary
 from utils import read_result_from_hub
 
@@ -19,6 +20,9 @@ def result_filenames() -> list[str]:
     """Every result file in the results dataset, in dataset order."""
     try:
         ds = load_dataset(results_repo, split="train", download_mode="force_redownload")
+    except (DatasetNotFoundError, FileNotFoundError):
+        # Missing, or private and HF_TOKEN can't read it (logged by the app).
+        return []
     except Exception as e:
         raise gr.Error(f"Could not load results: {e}") from e
     frame = cast(pd.DataFrame, ds.to_pandas())
