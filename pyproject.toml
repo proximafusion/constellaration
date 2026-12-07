@@ -81,7 +81,7 @@ version-file = "src/constellaration/__about__.py"
 [project.optional-dependencies]
 test = ["pytest"]
 lint = ["pre-commit"]
-leaderboard = ["gradio>=6.17,<7"]
+leaderboard = ["gradio[oauth]>=6.17,<7"]
 
 [tool.hatch.envs.default]
 path = "venv"
