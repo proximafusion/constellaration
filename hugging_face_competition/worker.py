@@ -1,0 +1,178 @@
+"""The evaluator: promotes queued submissions, claims one, scores it."""
+
+import json
+import logging
+import os
+import socket
+import tempfile
+import time
+import uuid
+from datetime import UTC, datetime
+from functools import partial
+from pathlib import Path
+from typing import Callable
+
+from about import MAX_EVAL_PER_PROBLEM
+from evaluation import evaluate_problem
+from queue_hub import Hub, guarded_commit, requests_hub
+from queue_store import (
+    FAILED,
+    FINISHED,
+    PENDING,
+    RUNNING,
+    STALE_AFTER,
+    next_claim,
+    promotions,
+)
+from utils import write_results
+
+logger = logging.getLogger(__name__)
+
+RUNNER_INTERVAL = float(os.environ.get("CONSTELLARATION_RUNNER_INTERVAL", "60"))
+WORKER_ID = os.environ.get(
+    "CONSTELLARATION_WORKER_ID", f"{socket.gethostname()}-{os.getpid()}"
+)
+LOST = "LOST"
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def new_status() -> dict:
+    """The worker's status, read by the status page and updated in place."""
+    return {"last_poll": None, "current": None, "last_outcome": None}
+
+
+def decide_promotion(
+    snapshot: dict[str, dict], clock: Callable[[], datetime]
+) -> tuple[dict[str, dict], int] | None:
+    paths = promotions(snapshot, MAX_EVAL_PER_PROBLEM)
+    if not paths:
+        return None
+    now = clock().isoformat()
+    files = {p: {**snapshot[p], "status": PENDING, "promoted_at": now} for p in paths}
+    return files, len(paths)
+
+
+def decide_claim(
+    snapshot: dict[str, dict], worker_id: str, clock: Callable[[], datetime]
+) -> tuple[dict[str, dict], tuple[str, dict]] | None:
+    now = clock()
+    path = next_claim(snapshot, now, STALE_AFTER)
+    if path is None:
+        return None
+    record = {
+        **snapshot[path],
+        "status": RUNNING,
+        "started_at": now.isoformat(),
+        "worker_id": worker_id,
+        "claim_id": uuid.uuid4().hex,
+    }
+    return {path: record}, (path, record)
+
+
+def decide_finish(
+    snapshot: dict[str, dict],
+    path: str,
+    claim_id: str,
+    fields: dict,
+    clock: Callable[[], datetime],
+) -> tuple[dict[str, dict], bool] | None:
+    record = snapshot.get(path)
+    if record is None or record["status"] != RUNNING or record["claim_id"] != claim_id:
+        return None
+    finished = {**record, **fields, "finished_at": clock().isoformat()}
+    return {path: finished}, True
+
+
+def promote(hub: Hub, clock: Callable[[], datetime] = _utcnow) -> int:
+    decide = partial(decide_promotion, clock=clock)
+    return guarded_commit(hub, decide, "Promote queued submissions") or 0
+
+
+def claim(
+    hub: Hub, worker_id: str, clock: Callable[[], datetime] = _utcnow
+) -> tuple[str, dict] | None:
+    decide = partial(decide_claim, worker_id=worker_id, clock=clock)
+    return guarded_commit(hub, decide, f"Claim by {worker_id}")
+
+
+def finish(
+    hub: Hub,
+    path: str,
+    claim_id: str,
+    fields: dict,
+    clock: Callable[[], datetime] = _utcnow,
+) -> bool:
+    """Record `fields` on `path` iff this worker still holds claim `claim_id`."""
+    decide = partial(
+        decide_finish, path=path, claim_id=claim_id, fields=fields, clock=clock
+    )
+    return bool(guarded_commit(hub, decide, f"{fields['status']} {path}"))
+
+
+def evaluate_record(record: dict, evaluate: Callable = evaluate_problem):
+    with tempfile.TemporaryDirectory() as tmp:
+        input_file = Path(tmp) / "submission.json"
+        input_file.write_text(json.dumps(record))
+        return evaluate(record["problem_type"], str(input_file))
+
+
+def run_once(
+    hub: Hub,
+    worker_id: str,
+    status: dict,
+    evaluate: Callable = evaluate_problem,
+    write: Callable = write_results,
+    clock: Callable[[], datetime] = _utcnow,
+) -> str | None:
+    status["last_poll"] = clock().isoformat()
+    promote(hub, clock)
+    claimed = claim(hub, worker_id, clock)
+    if claimed is None:
+        return None
+    path, record = claimed
+    status["current"] = path
+    try:
+        try:
+            write(record, evaluate_record(record, evaluate))
+            fields = {"status": FINISHED}
+        except Exception as e:  # any failure of this submission
+            logger.exception("Evaluating %s failed", path)
+            fields = {"status": FAILED, "error": str(e)}
+        outcome = (
+            fields["status"]
+            if finish(hub, path, record["claim_id"], fields, clock)
+            else LOST
+        )
+    finally:
+        status["current"] = None
+    if outcome == LOST:
+        logger.warning("Lost the claim on %s; dropping its outcome", path)
+    status["last_outcome"] = outcome
+    return outcome
+
+
+def run_forever(
+    hub: Hub,
+    worker_id: str,
+    status: dict,
+    sleep: Callable[[float], None] = time.sleep,
+    evaluate: Callable = evaluate_problem,
+    write: Callable = write_results,
+    clock: Callable[[], datetime] = _utcnow,
+) -> None:
+    while True:
+        try:
+            outcome = run_once(hub, worker_id, status, evaluate, write, clock)
+        except Exception:
+            logger.exception("Worker loop error")
+            outcome = None
+        if outcome is None:
+            sleep(RUNNER_INTERVAL)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    run_forever(requests_hub(), WORKER_ID, new_status())
