@@ -112,7 +112,7 @@ def forward_model(
     ideal_mhd_parameters: ideal_mhd_parameters_module.IdealMHDParameters | None = None,
     settings: ConstellarationSettings | None = None,
 ) -> ConstellarationMetrics:
-    """Solve the equilibrium in the supplied boundary coordinates and return its metrics.
+    """Solve in the supplied boundary coordinates and return the metrics.
 
     For benchmark scores, use the problem's `evaluate` method, which also
     standardizes the boundary orientation before computing metrics.

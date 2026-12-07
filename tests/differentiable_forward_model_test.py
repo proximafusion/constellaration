@@ -154,8 +154,16 @@ def test_all_alm_objectives_and_constraints_are_differentiable():
         )
 
 
-def test_differentiable_model_preserves_boundary_coordinates() -> None:
+def test_differentiable_model_preserves_boundary_coordinates(monkeypatch) -> None:
     reference, settings = case()
+    observed: list[vmec_utils.VmecppWOut] = []
+    evaluate = forward_model._metrics_from_equilibrium
+
+    def record_equilibrium(equilibrium, *args):
+        observed.append(equilibrium)
+        return evaluate(equilibrium, *args)
+
+    monkeypatch.setattr(forward_model, "_metrics_from_equilibrium", record_equilibrium)
     settings.qi_settings = None
     settings.boozer_preset_settings = None
     boundary = reference.boundary
@@ -168,14 +176,13 @@ def test_differentiable_model_preserves_boundary_coordinates() -> None:
         }
     )
     with vmecpp.enable_x64(True):
-        model = jax.jit(
-            differentiable_forward_model.make_forward_model(reference, settings)
-        )
+        model = differentiable_forward_model.make_forward_model(reference, settings)
         for design in (reference, shifted):
-            _, wout = model(design)
+            model(design)
+            equilibrium = observed.pop()
             # VMEC's second Fourier mode is m=0, n=1.
             np.testing.assert_allclose(
-                wout["rmnc"][1, -1],
+                equilibrium.rmnc[1, -1],
                 design.boundary.r_cos[0, boundary.max_toroidal_mode + 1],
                 rtol=0,
                 atol=8 * np.finfo(float).eps,
@@ -194,7 +201,7 @@ def test_compression_end_to_end_gradient() -> None:
             boundary = reference.boundary.model_copy(
                 update={"r_cos": r_cos.at[1, 1].add(0.06 * t)}
             )
-            metrics, _ = model(reference.model_copy(update={"boundary": boundary}))
+            metrics = model(reference.model_copy(update={"boundary": boundary}))
             compression = metrics.flux_compression_in_regions_of_bad_curvature
             assert compression is not None
             return jnp.asarray(compression)
