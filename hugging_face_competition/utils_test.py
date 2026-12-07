@@ -1,0 +1,98 @@
+import json
+from functools import partial
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import utils
+from queue_store import new_record
+
+from constellaration import problems
+
+SCALAR_RESULT = {"objective": 0.5, "feasibility": 0.0, "score": 0.9}
+QUEUE_FIELDS = [
+    "status",
+    "promoted_at",
+    "started_at",
+    "finished_at",
+    "error",
+    "worker_id",
+    "claim_id",
+    "boundary_sha256",
+    "evaluated",
+]
+
+
+def record_upload(uploads: dict, *, path_or_fileobj, path_in_repo, **_kwargs) -> None:
+    """Stand-in for HfApi.upload_file: keep each uploaded file's JSON content."""
+    uploads["contents"].append(json.loads(Path(path_or_fileobj).read_text()))
+    uploads["paths"].append(path_in_repo)
+
+
+@pytest.fixture
+def uploads() -> dict:
+    return {"contents": [], "paths": []}
+
+
+@pytest.fixture
+def recording_api(uploads):
+    return SimpleNamespace(upload_file=partial(record_upload, uploads))
+
+
+def build_queue_record(evaluation: int = 2) -> dict:
+    rec = new_record("geometrical", "alice", "1.0+g1", "{}", "2026-12-03T10:00:00")
+    return rec | {"evaluation": evaluation}
+
+
+def test_result_path_and_versions(recording_api, uploads):
+    path = utils.write_results(
+        build_queue_record(), SCALAR_RESULT, "2.0", api=recording_api
+    )
+    assert path == "geometrical/1.0_g1/2026-12-03T10-00-00_alice_eval2.json"
+    assert uploads["paths"] == [path]
+    uploaded = uploads["contents"][0]
+    assert uploaded["constellaration_version"] == "1.0+g1"
+    assert uploaded["evaluator_version"] == "2.0"
+    assert uploaded["result_filename"] == path
+
+
+@pytest.mark.parametrize("field", QUEUE_FIELDS)
+def test_result_has_no_queue_field(recording_api, uploads, field):
+    utils.write_results(build_queue_record(), SCALAR_RESULT, "2.0", api=recording_api)
+    assert field not in uploads["contents"][0]
+
+
+def test_result_keeps_submission_fields(recording_api, uploads):
+    utils.write_results(build_queue_record(), SCALAR_RESULT, "2.0", api=recording_api)
+    uploaded = uploads["contents"][0]
+    assert uploaded["user"] == "alice"
+    assert uploaded["evaluation"] == 2
+
+
+def test_evaluation_object_is_recorded(recording_api, uploads):
+    result = problems.EvaluationSingleObjective(
+        objective=0.5, minimize_objective=True, feasibility=0.0, score=0.9
+    )
+    utils.write_results(build_queue_record(), result, "2.0", api=recording_api)
+    uploaded = uploads["contents"][0]
+    assert uploaded["objective"] == 0.5
+    assert uploaded["minimize_objective"] is True
+    assert uploaded["score"] == 0.9
+
+
+def test_list_feasibility_is_averaged_when_no_objective(recording_api, uploads):
+    utils.write_results(
+        build_queue_record(),
+        {"objectives": [1.0, 2.0], "feasibility": [0.0, 0.5], "score": 0.1},
+        "2.0",
+        api=recording_api,
+    )
+    uploaded = uploads["contents"][0]
+    assert uploaded["objective"] == 0.0
+    assert uploaded["minimize_objective"] is True
+    assert uploaded["feasibility"] == 0.25
+    assert json.loads(uploaded["objectives"]) == [1.0, 2.0]
+
+
+def test_get_user_is_removed():
+    assert not hasattr(utils, "get_user")
