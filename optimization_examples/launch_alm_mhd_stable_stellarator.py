@@ -6,6 +6,7 @@ import constellaration.optimization.settings as optimization_settings
 import constellaration.problems as problems
 import constellaration.utils.seed_util as seed_util
 from constellaration.mhd import vmec_settings as vmec_settings_module
+from constellaration.omnigeneity import qi
 
 OPTIMIZATION_SETTINGS = optimization_settings.OptimizationSettings(
     max_poloidal_mode=4,
@@ -32,9 +33,10 @@ OPTIMIZATION_SETTINGS = optimization_settings.OptimizationSettings(
         ),
     ),
     forward_model_settings=forward_model.ConstellarationSettings(
+        qi_settings=qi.QISettings(),
         vmec_preset_settings=vmec_settings_module.VmecPresetSettings(
             fidelity="very_low_fidelity",
-        )
+        ),
     ),
 )
 

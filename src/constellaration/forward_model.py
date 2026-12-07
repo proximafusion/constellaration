@@ -1,3 +1,6 @@
+from collections.abc import Callable
+
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pydantic
@@ -89,6 +92,7 @@ class ConstellarationMetrics(pydantic.BaseModel):
         """Materialize concrete JAX values and validate the reporting model."""
         values = dict(self)
         profile = values.pop("normalized_mercier_profile")
+        evaluations = values.pop("qi_distance_evaluations")
         return ConstellarationMetrics.model_validate(
             dict(
                 {
@@ -98,6 +102,7 @@ class ConstellarationMetrics(pydantic.BaseModel):
                 normalized_mercier_profile=None
                 if profile is None
                 else np.asarray(profile).tolist(),
+                qi_distance_evaluations=evaluations,
             )
         )
 
@@ -116,18 +121,18 @@ class ConstellarationSettings(pydantic.BaseModel):
             normalized_toroidal_flux=[1.0],
         )
     )
-    qi_settings: qi.QISettings | None = qi.QISettings()
+    qi_settings: qi.QISettings | None = None
+    """Enable the Goodman QI residual. Requires a Boozer preset."""
+
     qi_distance_settings: qi_distance.QIDistanceEvaluationSettings | None = (
         pydantic.Field(
-            default=BENCHMARK_QI_DISTANCE_SETTINGS,
+            default=None,
             validation_alias=pydantic.AliasChoices(
                 "qi_distance_settings", "landreman_qi_settings"
             ),
         )
     )
-    """The QI distance fit, `None` to skip it. The SciPy fit runs in
-    `metrics_from_equilibrium` on the Boozer spectrum prepared for `qi_settings`, so
-    it also needs `qi_settings` and `boozer_preset_settings`."""
+    """Enable the SciPy QI distance fit for reporting. Requires a Boozer preset."""
 
     gamma_c_settings: gamma_c.GammaCSettings | None = None
     turbulent_settings: (
@@ -140,10 +145,12 @@ class ConstellarationSettings(pydantic.BaseModel):
 
     @staticmethod
     def default_high_fidelity() -> "ConstellarationSettings":
+        """High-fidelity benchmark settings, including the Goodman QI residual."""
         return ConstellarationSettings(
             vmec_preset_settings=vmec_settings_module.VmecPresetSettings(
                 fidelity="high_fidelity",
             ),
+            qi_settings=qi.QISettings(),
         )
 
     @staticmethod
@@ -206,34 +213,32 @@ def metrics_from_equilibrium(
     equilibrium: vmec_utils.VmecppWOut,
     settings: ConstellarationSettings,
 ) -> ConstellarationMetrics:
-    """Evaluate reporting metrics for an already solved equilibrium."""
-    spectrum = qi_spectrum(equilibrium, settings)
-    gamma = _prepare_gamma_c(equilibrium, settings)
-    metrics = _metrics_from_equilibrium(
-        equilibrium, settings, spectrum, gamma
-    ).to_reporting_metrics()
-    if settings.qi_distance_settings is None or spectrum is None:
-        return metrics
-    evaluations = qi_distance_evaluations(
-        spectrum, equilibrium.nfp, settings.qi_distance_settings
-    )
-    update: dict[str, object] = {"qi_distance_evaluations": evaluations}
-    if all(
-        evaluation.solution.converged and evaluation.solution.orientation_preserved
-        for evaluation in evaluations
-    ):
-        update[f"qi_{settings.qi_distance_settings.parameterization}"] = sum(
-            evaluation.solution.distance for evaluation in evaluations
+    """Evaluate metrics and any requested QI fits for a solved equilibrium."""
+    spectrum = None
+    distance_settings = settings.qi_distance_settings
+    if settings.qi_settings is not None or distance_settings is not None:
+        transform = _prepare_boozer_spectrum(
+            equilibrium, settings.boozer_preset_settings
         )
-    return metrics.model_copy(update=update)
+        if transform is not None:
+            spectrum = transform(equilibrium)
 
+    metrics = _metrics_from_equilibrium(
+        equilibrium, settings, spectrum, _prepare_gamma_c(equilibrium, settings)
+    ).to_reporting_metrics()
+    if spectrum is None or distance_settings is None:
+        return metrics
 
-def qi_spectrum(
-    equilibrium: vmec_utils.VmecppWOut, settings: ConstellarationSettings
-) -> boozer_module.BoozerSpectrum | None:
-    """The Boozer spectrum the QI metrics are taken of, `None` where QI is off."""
-    transform = _prepare_boozer_transform(equilibrium, settings)
-    return None if transform is None else transform(_boozer_fields(equilibrium))[0]
+    evaluations = qi_distance_evaluations(spectrum, equilibrium.nfp, distance_settings)
+    metrics.qi_distance_evaluations = evaluations
+    solutions = [evaluation.solution for evaluation in evaluations]
+    if all(s.converged and s.orientation_preserved for s in solutions):
+        distance = sum(s.distance for s in solutions)
+        if distance_settings.parameterization == "landreman":
+            metrics.qi_landreman = distance
+        else:
+            metrics.qi_dudt = distance
+    return metrics
 
 
 def qi_distance_evaluations(
@@ -271,10 +276,9 @@ def _metrics_from_equilibrium(
     equilibrium: vmec_utils.VmecppWOut,
     settings: ConstellarationSettings,
     spectrum: boozer_module.BoozerSpectrum | None,
-    gamma,
+    gamma: Callable[[vmec_utils.VmecppWOut], jax.Array] | None,
 ) -> ConstellarationMetrics:
     """Shared metric evaluation for concrete and traced VMEC outputs."""
-    # Geometrical metrics
     (
         n_poloidal_points,
         n_toroidal_points,
@@ -282,98 +286,80 @@ def _metrics_from_equilibrium(
         n_poloidal_modes=equilibrium.mpol,
         max_toroidal_mode=equilibrium.ntor,
     )
-
-    max_elongation = geometry_utils.max_elongation(
-        equilibrium=equilibrium,
-        n_poloidal_points=n_poloidal_points,
-        n_toroidal_points=n_toroidal_points,
-    )
-
-    average_triangularity = geometry_utils.equilibrium_average_triangularity(
-        equilibrium
-    )
-
-    # Magnetic metrics
-    axis_rotational_transform = equilibrium.iotaf[0]
-    edge_rotational_transform = equilibrium.iotaf[-1]
-    vacuum_well = magnetics_utils.vacuum_well(equilibrium)
+    nfp = equilibrium.nfp
+    axis_iota, edge_iota = equilibrium.iotaf[0], equilibrium.iotaf[-1]
     mirror = magnetics_utils.magnetic_mirror_ratio(equilibrium).values
-    axis_magnetic_mirror_ratio, edge_magnetic_mirror_ratio = mirror[0], mirror[-1]
 
     # Use one periodic field period without duplicating either endpoint.
     # Keep half the legacy grid spacing in both directions.
     theta_phi = surface_utils.make_theta_phi_grid(
         n_theta=2 * (n_poloidal_points - 1),
         n_phi=4 * (n_toroidal_points - 1),
-        phi_upper_bound=2 * np.pi / equilibrium.n_field_periods,
+        phi_upper_bound=2 * np.pi / nfp,
     )
     # In a QI/QP configuration, the magnetic gradient scale length should scale
     # proportionally to (a A) / n_field_periods,
     # where a is the minor radius and A is the aspect ratio.
     # We normalize by the number of field periods to make the metric independent of
     # the configuration number of field periods.
-    minimum_normalized_magnetic_gradient_scale_length = (
+    edge_gradient_length = (
         magnetics_utils.minimum_normalized_magnetic_gradient_scale_length(
             equilibrium, theta_phi
         )
-        * equilibrium.n_field_periods
+        * nfp
     )
 
-    # QI only needs the magnetic spectrum on the selected half-grid surfaces.
-    qi_residuals = None
-    if spectrum is not None:
-        assert settings.qi_settings is not None
-        qi_residuals = qi.quasi_isodynamicity_residual(
+    goodman_qi = None
+    if settings.qi_settings is not None and spectrum is not None:
+        goodman_qi = qi.quasi_isodynamicity_residual(
             spectrum,
-            equilibrium.nfp,
+            nfp,
             settings.qi_settings,
             equilibrium.bmnc[1, 1] if equilibrium.ntor else 0.0,
         )
 
+    flux_compression = None
     if settings.turbulent_settings is not None:
-        flux_compression_in_regions_of_bad_curvature = (
+        flux_compression = (
             turbulent_transport.compute_flux_compression_in_regions_of_bad_curvature(
-                equilibrium=equilibrium,
-                settings=settings.turbulent_settings,
+                equilibrium, settings.turbulent_settings
             )
         )
-    else:
-        flux_compression_in_regions_of_bad_curvature = None
 
-    metrics = ConstellarationMetrics.model_construct(
+    return ConstellarationMetrics.model_construct(
         normalized_mercier_profile=magnetics_utils.normalized_mercier_profile(
             equilibrium
         ),
         volume_averaged_beta=equilibrium.betatotal,
         beta_peaking_factor=magnetics_utils.beta_peaking_factor(equilibrium),
         aspect_ratio=equilibrium.aspect,
-        aspect_ratio_over_edge_rotational_transform=equilibrium.aspect
-        / edge_rotational_transform,
-        max_elongation=max_elongation,
-        edge_rotational_transform_over_n_field_periods=edge_rotational_transform
-        / equilibrium.n_field_periods,
-        axis_rotational_transform_over_n_field_periods=axis_rotational_transform
-        / equilibrium.n_field_periods,
-        average_triangularity=average_triangularity,
-        vacuum_well=vacuum_well,
-        axis_magnetic_mirror_ratio=axis_magnetic_mirror_ratio,
-        edge_magnetic_mirror_ratio=edge_magnetic_mirror_ratio,
-        minimum_normalized_magnetic_gradient_scale_length=minimum_normalized_magnetic_gradient_scale_length,
-        qi=qi_residuals,
+        aspect_ratio_over_edge_rotational_transform=equilibrium.aspect / edge_iota,
+        max_elongation=geometry_utils.max_elongation(
+            equilibrium, n_poloidal_points, n_toroidal_points
+        ),
+        edge_rotational_transform_over_n_field_periods=edge_iota / nfp,
+        axis_rotational_transform_over_n_field_periods=axis_iota / nfp,
+        average_triangularity=geometry_utils.equilibrium_average_triangularity(
+            equilibrium
+        ),
+        vacuum_well=magnetics_utils.vacuum_well(equilibrium),
+        axis_magnetic_mirror_ratio=mirror[0],
+        edge_magnetic_mirror_ratio=mirror[-1],
+        minimum_normalized_magnetic_gradient_scale_length=edge_gradient_length,
+        qi=goodman_qi,
         mean_nemov_gamma_c=None if gamma is None else jnp.mean(gamma(equilibrium)),
-        flux_compression_in_regions_of_bad_curvature=flux_compression_in_regions_of_bad_curvature,
+        flux_compression_in_regions_of_bad_curvature=flux_compression,
     )
 
-    return metrics
 
-
-def _prepare_boozer_transform(
-    equilibrium: vmec_utils.VmecppWOut, settings: ConstellarationSettings
-):
-    preset = settings.boozer_preset_settings
-    if preset is None or settings.qi_settings is None:
+def _prepare_boozer_spectrum(
+    equilibrium: vmec_utils.VmecppWOut,
+    preset: boozer_module.BoozerPresetSettings | None,
+) -> Callable[[vmec_utils.VmecppWOut], boozer_module.BoozerSpectrum] | None:
+    """Prepare a reusable transform for the QI surfaces at this VMEC resolution."""
+    if preset is None:
         return None
-    return boozer_module.make_transform(
+    transform = boozer_module.make_transform(
         {key: getattr(equilibrium, key) for key in ("xm", "xn", "xm_nyq", "xn_nyq")},
         nfp=equilibrium.nfp,
         ns=equilibrium.ns,
@@ -383,15 +369,19 @@ def _prepare_boozer_transform(
         magnetic_only=True,
     )
 
+    def spectrum(wout: vmec_utils.VmecppWOut) -> boozer_module.BoozerSpectrum:
+        fields = {
+            key: getattr(wout, key)
+            for key in ("iotas", "rmnc", "zmns", "lmns", "bmnc", "bsubumnc", "bsubvmnc")
+        }
+        return transform(fields)[0]
 
-def _prepare_gamma_c(equilibrium, settings):
+    return spectrum
+
+
+def _prepare_gamma_c(
+    equilibrium: vmec_utils.VmecppWOut, settings: ConstellarationSettings
+) -> Callable[[vmec_utils.VmecppWOut], jax.Array] | None:
     if settings.gamma_c_settings is None:
         return None
     return gamma_c.make_gamma_c(equilibrium, settings.gamma_c_settings)[1]
-
-
-def _boozer_fields(equilibrium):
-    return {
-        key: getattr(equilibrium, key)
-        for key in ("iotas", "rmnc", "zmns", "lmns", "bmnc", "bsubumnc", "bsubvmnc")
-    }

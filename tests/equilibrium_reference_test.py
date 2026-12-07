@@ -16,20 +16,24 @@ from constellaration import forward_model, initial_guess
 from constellaration.boozer import boozer
 from constellaration.geometry import surface_rz_fourier
 from constellaration.mhd import ideal_mhd_parameters, vmec_settings, vmec_utils
-from constellaration.omnigeneity import qi_distance
+from constellaration.omnigeneity import qi, qi_distance
 
 REFERENCES = Path(__file__).parent / "metrics_references"
 NAMES = ("boundary_1", "boundary_2", "finite_beta")
 
 
-def reference_inputs(name):
+def reference_inputs(
+    name: str,
+) -> tuple[
+    surface_rz_fourier.SurfaceRZFourier,
+    ideal_mhd_parameters.IdealMHDParameters,
+    forward_model.ConstellarationSettings,
+]:
     root = REFERENCES / name
     settings = json.loads((root / "settings.json").read_text())
     settings["turbulent_settings"]["normalized_toroidal_flux"] = np.array(
         settings["turbulent_settings"]["normalized_toroidal_flux"]
     )
-    # The references predate the QI distance, whose fit now runs by default.
-    settings.setdefault("qi_distance_settings", None)
     return (
         surface_rz_fourier.SurfaceRZFourier.model_validate_json(
             (root / "boundary.json").read_text()
@@ -41,7 +45,7 @@ def reference_inputs(name):
     )
 
 
-def regenerate():
+def regenerate() -> None:
     source = Path(__file__).parent / "geometry" / "test_data"
     for name in NAMES:
         root = REFERENCES / name
@@ -68,7 +72,7 @@ def regenerate():
             vmec_preset_settings=vmec_settings.VmecPresetSettings(
                 fidelity="from_boundary_resolution"
             ),
-            qi_distance_settings=None,
+            qi_settings=qi.QISettings(),
         )
         wout = vmec_utils.run_vmec(
             boundary,
@@ -105,13 +109,34 @@ def regenerate():
 
 
 @vmecpp.enable_x64(True)
-def test_metrics_report_the_qi_distance_fit():
+def test_metrics_skip_boozer_when_qi_is_not_requested(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_transform(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Boozer transform should not run without either QI setting")
+
+    monkeypatch.setattr(boozer, "make_transform", unexpected_transform)
+    settings = forward_model.ConstellarationSettings(turbulent_settings=None)
+    wout = vmec_utils.vmecppwout_from_wout(
+        vmec_utils.VmecppWOut.from_wout_file(REFERENCES / "boundary_1" / "wout.nc")
+    )
+    metrics = forward_model.metrics_from_equilibrium(wout, settings)
+    assert metrics.qi is None
+    assert metrics.qi_dudt is None
+    assert metrics.qi_landreman is None
+    assert metrics.qi_distance_evaluations is None
+
+
+@vmecpp.enable_x64(True)
+def test_metrics_report_the_qi_distance_without_goodman_qi() -> None:
     _, _, settings = reference_inputs("boundary_1")
+    settings.qi_settings = None
     settings.qi_distance_settings = qi_distance.QIDistanceEvaluationSettings()
     wout = vmec_utils.vmecppwout_from_wout(
         vmec_utils.VmecppWOut.from_wout_file(REFERENCES / "boundary_1" / "wout.nc")
     )
     metrics = forward_model.metrics_from_equilibrium(wout, settings)
+    assert metrics.qi is None
     evaluations = metrics.qi_distance_evaluations
     assert evaluations is not None
     assert settings.boozer_preset_settings is not None
@@ -123,7 +148,7 @@ def test_metrics_report_the_qi_distance_fit():
     assert all(s.converged and s.orientation_preserved for s in solutions)
     assert metrics.qi_dudt == sum(s.distance for s in solutions)
     restored = forward_model.ConstellarationMetrics.model_validate_json(
-        metrics.model_dump_json()
+        metrics.to_reporting_metrics().model_dump_json()
     )
     assert restored.qi_distance_evaluations is not None
     for actual, expected in zip(restored.qi_distance_evaluations, evaluations):
@@ -138,7 +163,7 @@ def test_metrics_report_the_qi_distance_fit():
 
 @pytest.mark.parametrize("name", NAMES)
 @vmecpp.enable_x64(True)
-def test_reference_metrics(name):
+def test_reference_metrics(name: str) -> None:
     root = REFERENCES / name
     expected = forward_model.ConstellarationMetrics.model_validate_json(
         (root / "metrics.json").read_text()
