@@ -112,6 +112,16 @@ def finish(
     return bool(guarded_commit(hub, decide, f"{fields['status']} {path}"))
 
 
+def holds_claim(hub: Hub, path: str, claim_id: str) -> bool:
+    """Whether `path` is still running under claim `claim_id`."""
+    record = hub.read(hub.head()).get(path)
+    return (
+        record is not None
+        and record["status"] == RUNNING
+        and record["claim_id"] == claim_id
+    )
+
+
 def evaluate_record(record: dict, evaluate: Callable = evaluate_problem):
     with tempfile.TemporaryDirectory() as tmp:
         input_file = Path(tmp) / "submission.json"
@@ -135,15 +145,23 @@ def run_once(
     path, record = claimed
     status["current"] = path
     try:
+        fields: dict | None
         try:
-            write(record, evaluate_record(record, evaluate))
-            fields = {"status": FINISHED}
+            result = evaluate_record(record, evaluate)
+            # Evaluating can take hours: don't publish if the claim was lost
+            # meanwhile. A small window remains between this check and finish().
+            if holds_claim(hub, path, record["claim_id"]):
+                write(record, result)
+                fields = {"status": FINISHED}
+            else:
+                fields = None
         except Exception as e:  # any failure of this submission
             logger.exception("Evaluating %s failed", path)
             fields = {"status": FAILED, "error": str(e)}
         outcome = (
             fields["status"]
-            if finish(hub, path, record["claim_id"], fields, clock)
+            if fields is not None
+            and finish(hub, path, record["claim_id"], fields, clock)
             else LOST
         )
     finally:

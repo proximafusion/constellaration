@@ -61,7 +61,21 @@ def _download_results(sha: str | None) -> pd.DataFrame:
         )
         return pd.DataFrame()
     # `to_pandas` keeps the columns of an empty dataset; `pd.DataFrame` doesn't.
-    return cast(pd.DataFrame, ds.to_pandas())
+    return latest_evaluations(cast(pd.DataFrame, ds.to_pandas()))
+
+
+def latest_evaluations(frame: pd.DataFrame) -> pd.DataFrame:
+    """Keep one result per submission: its highest evaluation.
+
+    A worker that lost its claim can still publish an older evaluation.
+    """
+    if not {"submission_filename", "evaluation", "result_filename"} <= set(
+        frame.columns
+    ):
+        return frame
+    ordered = frame.sort_values(["evaluation", "result_filename"], kind="stable")
+    latest = ordered.drop_duplicates("submission_filename", keep="last")
+    return cast(pd.DataFrame, latest.sort_index())
 
 
 def load_results(
