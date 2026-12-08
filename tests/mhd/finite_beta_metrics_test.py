@@ -13,6 +13,7 @@ from constellaration.mhd import (
     ideal_mhd_parameters,
     magnetics_utils,
     turbulent_transport,
+    vmec_settings,
     vmec_utils,
 )
 from tests.equilibrium_reference_test import NAMES, REFERENCES
@@ -73,7 +74,10 @@ def test_metrics_from_real_vmec():
     settings = forward_model.ConstellarationSettings(
         qi_settings=None, boozer_preset_settings=None, turbulent_settings=None
     )
-    metrics, wout = forward_model.forward_model(boundary, mhd, settings)
+    wout = vmec_utils.run_vmec(
+        boundary, mhd, vmec_settings.vmec_settings_low_fidelity_fixed_boundary(boundary)
+    )
+    metrics = forward_model.metrics_from_equilibrium(wout, settings)
     assert metrics.volume_averaged_beta == pytest.approx(wout.betatotal)
     assert metrics.beta_peaking_factor == pytest.approx(
         (1.5 * wout.beta_vol[1] - 0.5 * wout.beta_vol[2]) / wout.betatotal
@@ -302,7 +306,16 @@ def test_evaluator_flux_compression_is_invariant_to_half_period_shift(
         staticmethod(lambda: settings),
     )
     results = []
+    equilibria = []
     model = forward_model.forward_model
+    solve = vmec_utils.run_vmec
+
+    def record_equilibrium(*args, **kwargs):
+        equilibrium = solve(*args, **kwargs)
+        equilibria.append(equilibrium)
+        return equilibrium
+
+    monkeypatch.setattr(vmec_utils, "run_vmec", record_equilibrium)
 
     def record_metrics(boundary, settings):
         result = model(boundary, settings=settings)
@@ -312,10 +325,8 @@ def test_evaluator_flux_compression_is_invariant_to_half_period_shift(
     monkeypatch.setattr(forward_model, "forward_model", record_metrics)
     problem = problems.GeometricalProblem()
     assert problem.evaluate(boundary) == problem.evaluate(shifted)
-    (original_metrics, original_equilibrium), (
-        shifted_metrics,
-        shifted_equilibrium,
-    ) = results
+    original_metrics, shifted_metrics = results
+    original_equilibrium, shifted_equilibrium = equilibria
     assert original_metrics.flux_compression_in_regions_of_bad_curvature is not None
     assert shifted_metrics.flux_compression_in_regions_of_bad_curvature is not None
     np.testing.assert_allclose(

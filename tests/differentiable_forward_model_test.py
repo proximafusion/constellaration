@@ -3,11 +3,12 @@ import jax.numpy as jnp
 import numpy as np
 import vmecpp
 
-from constellaration import differentiable_forward_model, problems
+from constellaration import differentiable_forward_model, forward_model, problems
 from constellaration.mhd import (
     ideal_mhd_parameters_utils,
     pressure_profile,
     vmec_settings,
+    vmec_utils,
 )
 from constellaration.omnigeneity import gamma_c
 from tests.equilibrium_reference_test import reference_inputs
@@ -57,21 +58,36 @@ def case():
     return design, settings
 
 
-def test_differentiable_metrics_expose_full_mercier_profile():
+def test_differentiable_model_passes_pressure_and_edge_flux(monkeypatch):
     reference, settings = case()
     mhd = ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(reference)
+    observed: list[vmec_utils.VmecppWOut] = []
+    evaluate = forward_model._metrics_from_equilibrium
+
+    def record_equilibrium(equilibrium, *args):
+        observed.append(equilibrium)
+        return evaluate(equilibrium, *args)
+
+    monkeypatch.setattr(forward_model, "_metrics_from_equilibrium", record_equilibrium)
+    with vmecpp.enable_x64(True):
+        differentiable_forward_model.make_forward_model(reference, settings)(reference)
+        [equilibrium] = observed
+        assert equilibrium.phi.dtype == jnp.float64
+        np.testing.assert_allclose(
+            equilibrium.phi[-1], mhd.boundary_toroidal_flux, rtol=1e-12
+        )
+        s = (np.arange(equilibrium.pres.size - 1) + 0.5) / (equilibrium.pres.size - 1)
+        pressure = np.polynomial.polynomial.polyval(s, mhd.pressure.coefficients)
+        np.testing.assert_allclose(equilibrium.pres[1:], pressure, rtol=1e-12)
+
+
+def test_differentiable_metrics_expose_full_mercier_profile():
+    reference, settings = case()
     with vmecpp.enable_x64(True):
         model = jax.jit(
             differentiable_forward_model.make_forward_model(reference, settings)
         )
-        metrics, wout = model(reference)
-        assert wout["phi"].dtype == jnp.float64
-        np.testing.assert_allclose(
-            wout["phi"][-1], mhd.boundary_toroidal_flux, rtol=1e-12
-        )
-        s = (np.arange(wout["pres"].size - 1) + 0.5) / (wout["pres"].size - 1)
-        pressure = np.polynomial.polynomial.polyval(s, mhd.pressure.coefficients)
-        np.testing.assert_allclose(wout["pres"][1:], pressure, rtol=1e-12)
+        metrics = model(reference)
         profile = jnp.asarray(metrics.normalized_mercier_profile)
         assert profile.shape == (27,)
         assert profile.dtype == jnp.float64
@@ -120,7 +136,7 @@ def test_all_alm_objectives_and_constraints_are_differentiable():
                     "gradient_logits": (0.35 + 0.1 * t, -0.4),
                 }
             )
-            metrics, _ = model(
+            metrics = model(
                 problems.Design.model_construct(boundary=boundary, pressure=pressure)
             )
             values = [
@@ -138,8 +154,16 @@ def test_all_alm_objectives_and_constraints_are_differentiable():
         )
 
 
-def test_differentiable_model_preserves_boundary_coordinates() -> None:
+def test_differentiable_model_preserves_boundary_coordinates(monkeypatch) -> None:
     reference, settings = case()
+    observed: list[vmec_utils.VmecppWOut] = []
+    evaluate = forward_model._metrics_from_equilibrium
+
+    def record_equilibrium(equilibrium, *args):
+        observed.append(equilibrium)
+        return evaluate(equilibrium, *args)
+
+    monkeypatch.setattr(forward_model, "_metrics_from_equilibrium", record_equilibrium)
     settings.qi_settings = None
     settings.boozer_preset_settings = None
     boundary = reference.boundary
@@ -152,14 +176,13 @@ def test_differentiable_model_preserves_boundary_coordinates() -> None:
         }
     )
     with vmecpp.enable_x64(True):
-        model = jax.jit(
-            differentiable_forward_model.make_forward_model(reference, settings)
-        )
+        model = differentiable_forward_model.make_forward_model(reference, settings)
         for design in (reference, shifted):
-            _, wout = model(design)
+            model(design)
+            equilibrium = observed.pop()
             # VMEC's second Fourier mode is m=0, n=1.
             np.testing.assert_allclose(
-                wout["rmnc"][1, -1],
+                equilibrium.rmnc[1, -1],
                 design.boundary.r_cos[0, boundary.max_toroidal_mode + 1],
                 rtol=0,
                 atol=8 * np.finfo(float).eps,
@@ -178,7 +201,7 @@ def test_compression_end_to_end_gradient() -> None:
             boundary = reference.boundary.model_copy(
                 update={"r_cos": r_cos.at[1, 1].add(0.06 * t)}
             )
-            metrics, _ = model(reference.model_copy(update={"boundary": boundary}))
+            metrics = model(reference.model_copy(update={"boundary": boundary}))
             compression = metrics.flux_compression_in_regions_of_bad_curvature
             assert compression is not None
             return jnp.asarray(compression)

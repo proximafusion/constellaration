@@ -61,7 +61,7 @@ def _compute_metrics(
         boundary = surface_rz_fourier.to_standard_orientation(
             boundary, canonicalize_toroidal_origin=True
         )
-        metrics, _ = forward_model.forward_model(boundary=boundary, settings=settings)
+        metrics = forward_model.forward_model(boundary=boundary, settings=settings)
         out.append(metrics)
     return out
 

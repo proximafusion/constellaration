@@ -9,6 +9,8 @@ from constellaration.mhd import (
     ideal_mhd_parameters_utils,
     magnetics_utils,
     pressure_profile,
+    vmec_settings,
+    vmec_utils,
 )
 
 
@@ -229,7 +231,7 @@ def test_candidate_pressure_reaches_forward_model(monkeypatch, metrics):
         assert settings.qi_settings is not None
         assert settings.gamma_c_settings is not None
         assert settings.gamma_c_settings.gamma_c_surfaces == (0.25,)
-        return metrics, None
+        return metrics
 
     monkeypatch.setattr(forward_model, "forward_model", evaluate)
     for problem in (
@@ -311,12 +313,10 @@ def test_derived_flux_gives_approximately_one_tesla_in_vmec():
             axis_pressure=3000, gradient_logits=(2, 0, -1)
         ),
     )
-    _, wout = forward_model.forward_model(
+    wout = vmec_utils.run_vmec(
         boundary,
         ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters(candidate),
-        forward_model.ConstellarationSettings(
-            qi_settings=None, boozer_preset_settings=None, turbulent_settings=None
-        ),
+        vmec_settings.vmec_settings_low_fidelity_fixed_boundary(boundary),
     )
     axis_field = magnetics_utils._magnetic_field_strength_nyquist_resolution(wout)[0]
     assert np.mean(axis_field) == pytest.approx(1.0, rel=0.2)
