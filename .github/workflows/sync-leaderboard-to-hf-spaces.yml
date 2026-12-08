@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "hugging_face_competition/**"
+      - "leaderboard/**"
       - "src/**"
       - pyproject.toml
       - .github/scripts/write_space_requirements.py
@@ -39,7 +39,7 @@ jobs:
 
       - name: "Write the Space README, requirements.txt and packages.txt"
         run: |
-          cp hugging_face_competition/space.leaderboard.md README.md
+          cp leaderboard/space.leaderboard.md README.md
           python .github/scripts/write_space_requirements.py
           # Build dependencies of the compiled dependencies (VMEC++, booz-xform).
           printf '%s\n' build-essential cmake libnetcdf-dev > packages.txt
@@ -59,10 +59,10 @@ jobs:
             LICENSE
             src/**
             src/constellaration/__about__.py
-            hugging_face_competition/**
+            leaderboard/**
           exclude: |
-            hugging_face_competition/**/*_test.py
-            hugging_face_competition/conftest.py
+            leaderboard/**/*_test.py
+            leaderboard/conftest.py
 
       - name: "Wait for proxima-fusion/constellaration-bench-v2 to build and start"
         env:
@@ -73,7 +73,7 @@ jobs:
             proxima-fusion/constellaration-bench-v2 60
 
       - name: "Write the evaluator README"
-        run: cp hugging_face_competition/space.evaluator.md README.md
+        run: cp leaderboard/space.evaluator.md README.md
 
       - uses: huggingface/hub-sync@fdffea8e04104d0bd4e3181c5feb3025f0433ff5 # v0.3.0
         name: "Update proxima-fusion/constellaration-bench-v2-evaluator"
@@ -91,10 +91,10 @@ jobs:
             LICENSE
             src/**
             src/constellaration/__about__.py
-            hugging_face_competition/**
+            leaderboard/**
           exclude: |
-            hugging_face_competition/**/*_test.py
-            hugging_face_competition/conftest.py
+            leaderboard/**/*_test.py
+            leaderboard/conftest.py
 
       - name: "Wait for proxima-fusion/constellaration-bench-v2-evaluator to build and start"
         env:

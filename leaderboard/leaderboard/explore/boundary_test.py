@@ -5,6 +5,7 @@ import gradio as gr
 import pandas as pd
 import pytest
 from datasets.exceptions import DatasetNotFoundError
+
 from leaderboard.explore import boundary
 
 BOUNDARY = {

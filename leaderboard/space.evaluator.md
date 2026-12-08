@@ -6,7 +6,7 @@ colorTo: green
 sdk: gradio
 sdk_version: 6.33.0
 python_version: "3.12"
-app_file: hugging_face_competition/app.py
+app_file: leaderboard/app.py
 pinned: false
 datasets:
   - proxima-fusion/constellaration-bench-v2-submissions
@@ -18,7 +18,7 @@ datasets:
 This file is the Space's README: the sync workflow copies it to the root
 `README.md` of the Space. Edit it here, not on the Hub.
 
-The Space runs the same `hugging_face_competition/app.py` as the leaderboard
+The Space runs the same `leaderboard/app.py` as the leaderboard
 with `CONSTELLARATION_ROLE=runner`. It takes queued submissions from the
 submissions dataset, scores them and writes the results. It serves a status
 page and has no login.
