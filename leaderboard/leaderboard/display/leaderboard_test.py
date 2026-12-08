@@ -153,9 +153,8 @@ def test_leaderboard_publishes_one_view_endpoint():
     endpoints = _named_endpoints(demo)
     assert list(endpoints) == ["/leaderboard"]
     params, returns = endpoints["/leaderboard"]
-    # Filter values are positional (`*filter_values`), so gradio names them.
-    assert params[:2] == ["columns", "search"]
-    assert len(params) == 3
+    # Each filter is a parameter named after its column.
+    assert params == ["columns", "search", "problem_type"]
     assert returns == ["Leaderboard", "Download CSV"]
 
 
