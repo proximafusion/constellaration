@@ -16,12 +16,19 @@ from constellaration import forward_model, initial_guess
 from constellaration.boozer import boozer
 from constellaration.geometry import surface_rz_fourier
 from constellaration.mhd import ideal_mhd_parameters, vmec_settings, vmec_utils
+from constellaration.omnigeneity import qi, qi_distance
 
 REFERENCES = Path(__file__).parent / "metrics_references"
 NAMES = ("boundary_1", "boundary_2", "finite_beta")
 
 
-def reference_inputs(name):
+def reference_inputs(
+    name: str,
+) -> tuple[
+    surface_rz_fourier.SurfaceRZFourier,
+    ideal_mhd_parameters.IdealMHDParameters,
+    forward_model.ConstellarationSettings,
+]:
     root = REFERENCES / name
     settings = json.loads((root / "settings.json").read_text())
     settings["turbulent_settings"]["normalized_toroidal_flux"] = np.array(
@@ -38,7 +45,7 @@ def reference_inputs(name):
     )
 
 
-def regenerate():
+def regenerate() -> None:
     source = Path(__file__).parent / "geometry" / "test_data"
     for name in NAMES:
         root = REFERENCES / name
@@ -65,6 +72,7 @@ def regenerate():
             vmec_preset_settings=vmec_settings.VmecPresetSettings(
                 fidelity="from_boundary_resolution"
             ),
+            qi_settings=qi.QISettings(),
         )
         wout = vmec_utils.run_vmec(
             boundary,
@@ -100,9 +108,62 @@ def regenerate():
         np.savez_compressed(root / "boozer.npz", **spectra)
 
 
+@vmecpp.enable_x64(True)
+def test_metrics_skip_boozer_when_qi_is_not_requested(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_transform(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Boozer transform should not run without either QI setting")
+
+    monkeypatch.setattr(boozer, "make_transform", unexpected_transform)
+    settings = forward_model.ConstellarationSettings(turbulent_settings=None)
+    wout = vmec_utils.vmecppwout_from_wout(
+        vmec_utils.VmecppWOut.from_wout_file(REFERENCES / "boundary_1" / "wout.nc")
+    )
+    metrics = forward_model.metrics_from_equilibrium(wout, settings)
+    assert metrics.qi is None
+    assert metrics.qi_dudt is None
+    assert metrics.qi_landreman is None
+    assert metrics.qi_distance_evaluations is None
+
+
+@vmecpp.enable_x64(True)
+def test_metrics_report_the_qi_distance_without_goodman_qi() -> None:
+    _, _, settings = reference_inputs("boundary_1")
+    settings.qi_settings = None
+    settings.qi_distance_settings = qi_distance.QIDistanceEvaluationSettings()
+    wout = vmec_utils.vmecppwout_from_wout(
+        vmec_utils.VmecppWOut.from_wout_file(REFERENCES / "boundary_1" / "wout.nc")
+    )
+    metrics = forward_model.metrics_from_equilibrium(wout, settings)
+    assert metrics.qi is None
+    evaluations = metrics.qi_distance_evaluations
+    assert evaluations is not None
+    assert settings.boozer_preset_settings is not None
+    surfaces = settings.boozer_preset_settings.normalized_toroidal_flux
+    assert surfaces is not None
+    assert len(evaluations) == len(surfaces)
+    solutions = [evaluation.solution for evaluation in evaluations]
+    assert all(isinstance(s.field, qi_distance.DudtQIField) for s in solutions)
+    assert all(s.converged and s.orientation_preserved for s in solutions)
+    assert metrics.qi_dudt == sum(s.distance for s in solutions)
+    restored = forward_model.ConstellarationMetrics.model_validate_json(
+        metrics.to_reporting_metrics().model_dump_json()
+    )
+    assert restored.qi_distance_evaluations is not None
+    for actual, expected in zip(restored.qi_distance_evaluations, evaluations):
+        assert isinstance(actual.solution.field, qi_distance.DudtQIField)
+        assert isinstance(expected.solution.field, qi_distance.DudtQIField)
+        np.testing.assert_array_equal(
+            actual.solution.field.midpoint_modes, expected.solution.field.midpoint_modes
+        )
+        assert actual.solution.status == expected.solution.status
+        assert actual.seed_runs == expected.seed_runs
+
+
 @pytest.mark.parametrize("name", NAMES)
 @vmecpp.enable_x64(True)
-def test_reference_metrics(name):
+def test_reference_metrics(name: str) -> None:
     root = REFERENCES / name
     expected = forward_model.ConstellarationMetrics.model_validate_json(
         (root / "metrics.json").read_text()
@@ -119,9 +180,15 @@ def test_reference_metrics(name):
         actual_values.pop("normalized_mercier_profile"),
         wout.DMerc[1:-1] * wout.phi[-1] ** 2,
     )
-    # The legacy fixtures do not request the opt-in Nemov metric.
-    assert actual_values.pop("mean_nemov_gamma_c") is None
-    assert expected_values.pop("mean_nemov_gamma_c") is None
+    # The legacy settings leave the optional diagnostics disabled.
+    for key in (
+        "mean_nemov_gamma_c",
+        "qi_dudt",
+        "qi_landreman",
+        "qi_distance_evaluations",
+    ):
+        assert actual_values.pop(key) is None
+        assert expected_values.pop(key) is None
     # The outer-surface poloidal origin can shift, and the height maximum is
     # now refined between quadrature points rather than rounded to the grid.
     key = "average_triangularity"

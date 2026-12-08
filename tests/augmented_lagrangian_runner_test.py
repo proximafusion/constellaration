@@ -14,6 +14,7 @@ from constellaration.mhd import (
     pressure_profile,
     vmec_settings,
 )
+from constellaration.omnigeneity import qi
 from constellaration.optimization import augmented_lagrangian as al
 from constellaration.optimization import augmented_lagrangian_runner as runner
 from constellaration.optimization import settings as optimization_settings
@@ -73,7 +74,9 @@ def settings(boundary):
             ),
         ),
         forward_model_settings=forward_model.ConstellarationSettings(
-            turbulent_settings=None, vmec_settings=resolution
+            qi_settings=qi.QISettings(),
+            turbulent_settings=None,
+            vmec_settings=resolution,
         ),
     )
 

@@ -25,6 +25,7 @@ def make_forward_model(
     undefined metrics are not converted to artificial penalties. Boundary
     coordinates are preserved throughout optimization. Use the problem's
     `evaluate` method for scores with the benchmark's orientation convention.
+    QI distance fits are reporting-only; this path supports the Goodman residual.
     """
     boundary = reference.boundary
     resolution = settings.vmec_settings
@@ -73,16 +74,23 @@ def make_forward_model(
         raise ValueError("Differentiable metrics need at least five VMEC radial points")
     static = autodiff_wout.static_fields(template)
     template_wout = vmec_utils.VmecppWOut.model_construct(**static)
-    transform = forward_model._prepare_boozer_transform(template_wout, settings)
+    qi_spectrum = (
+        forward_model._prepare_boozer_spectrum(
+            template_wout, settings.boozer_preset_settings
+        )
+        if settings.qi_settings is not None
+        else None
+    )
     gamma = forward_model._prepare_gamma_c(template_wout, settings)
 
-    def model(design):
+    def model(design: "Design") -> forward_model.ConstellarationMetrics:
         boundary = jnp.stack((design.boundary.r_cos, design.boundary.z_sin))
         pressure, flux = ideal_mhd_parameters_utils.design_pressure_and_flux(design)
         wout = solve(boundary, pressure, flux)
         equilibrium = vmec_utils.VmecppWOut.model_construct(**{**static, **wout})
+        spectrum = None if qi_spectrum is None else qi_spectrum(equilibrium)
         return forward_model._metrics_from_equilibrium(
-            equilibrium, settings, transform, gamma
+            equilibrium, settings, spectrum, gamma
         )
 
     return model

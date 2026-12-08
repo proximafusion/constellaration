@@ -112,25 +112,38 @@ def vacuum_well(
 
 def magnetic_mirror_ratio(
     equilibrium: vmec_utils.VmecppWOut,
+    temperature: float = 1e-4,
 ) -> radial_profile.InterpolatedRadialProfile:
-    """Smooth mirror ratio on the full grid, including the axis and edge.
+    """Mirror ratio (max - min) / (max + min) of |B| on the full grid, including the
+    axis and edge.
 
-    Use a temperature of 1e-4 times each surface's mean |B|. The normalized
-    log-sum-exp extrema are exact for a constant field and bound the sampled
-    range from the inside, so this is not a conservative upper bound.
+    Args:
+        equilibrium: The equilibrium whose |B| is sampled.
+        temperature: Log-sum-exp smoothing of the extrema, relative to each
+            surface's mean |B|. The smoothed extrema are exact for a constant field
+            and bound the sampled range from the inside, so the smoothed ratio is
+            not a conservative upper bound. Zero takes the sampled extrema exactly,
+            which is not differentiable where the extremal grid point changes.
+
+    Returns:
+        The mirror ratio on the full radial grid.
     """
     field = _magnetic_field_strength_nyquist_resolution(equilibrium)
     axes = (1, 2)
+    rho = jnp.sqrt(jnp.linspace(0, 1, field.shape[0]))
+    if temperature == 0.0:
+        maximum, minimum = field.max(axis=axes), field.min(axis=axes)
+        return radial_profile.InterpolatedRadialProfile.model_construct(
+            rho=rho, values=(maximum - minimum) / (maximum + minimum)
+        )
     mean = field.mean(axis=axes, keepdims=True)
-    temperature = 1e-4
     scaled = (field - mean) / (temperature * mean)
     log_count = jnp.log(jnp.asarray(field.shape[1] * field.shape[2], dtype=field.dtype))
     # Center and normalize by the mean; add the unit offset back in the sum.
     high = temperature * (logsumexp(scaled, axis=axes) - log_count)
     low = -temperature * (logsumexp(-scaled, axis=axes) - log_count)
     return radial_profile.InterpolatedRadialProfile.model_construct(
-        rho=jnp.sqrt(jnp.linspace(0, 1, field.shape[0])),
-        values=(high - low) / (2 + high + low),
+        rho=rho, values=(high - low) / (2 + high + low)
     )
 
 

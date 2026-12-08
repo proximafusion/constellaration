@@ -2,7 +2,7 @@ from typing import Any
 
 from constellaration import forward_model
 from constellaration.geometry import surface_rz_fourier
-from constellaration.mhd import ideal_mhd_parameters, vmec_settings
+from constellaration.mhd import ideal_mhd_parameters
 
 
 def boundary_to_dataset_row(
@@ -37,11 +37,7 @@ def boundary_to_dataset_row(
         }
     """
     if settings is None:
-        settings = forward_model.ConstellarationSettings(
-            vmec_preset_settings=vmec_settings.VmecPresetSettings(
-                fidelity="high_fidelity"
-            )
-        )
+        settings = forward_model.ConstellarationSettings.default_high_fidelity()
     boundary_data = boundary.model_dump(mode="json")
     boundary_data["json"] = boundary.model_dump_json()
 

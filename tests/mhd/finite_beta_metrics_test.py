@@ -145,6 +145,28 @@ def test_mirror_ratio_corrects_for_sample_count(amplitude):
         np.testing.assert_allclose(actual, expected, atol=1e-14, rtol=0)
 
 
+@vmecpp.enable_x64(True)
+def test_unsmoothed_mirror_ratio_takes_sampled_extrema():
+    # B = 1 + 0.03 cos(phi) - 0.01 cos(2 phi) deviates unequally above and below
+    # its mean, unlike a single harmonic.
+    phi = np.linspace(0, np.pi, 6)
+    samples = 1.0 + 0.03 * np.cos(phi) - 0.01 * np.cos(2 * phi)
+    expected = (samples.max() - samples.min()) / (samples.max() + samples.min())
+    equilibrium = vmec_utils.VmecppWOut.model_construct(
+        mpol=1,
+        ntor=1,
+        nfp=1,
+        lasym=False,
+        xm_nyq=np.array([0, 0, 0]),
+        xn_nyq=np.array([0, 1, 2]),
+        bmnc=np.repeat([[1.0], [0.03], [-0.01]], 3, axis=1),
+    )
+    actual = magnetics_utils.magnetic_mirror_ratio(equilibrium, temperature=0.0)
+    np.testing.assert_allclose(
+        actual.values, expected, atol=4 * float(np.finfo(float).eps), rtol=0
+    )
+
+
 def test_magnetic_mirror_ratio_rejects_asymmetric_fields():
     equilibrium = vmec_utils.VmecppWOut.model_construct(lasym=True)
     with pytest.raises(NotImplementedError, match="stellarator-symmetric"):
@@ -306,27 +328,20 @@ def test_evaluator_flux_compression_is_invariant_to_half_period_shift(
         staticmethod(lambda: settings),
     )
     results = []
-    equilibria = []
-    model = forward_model.forward_model
-    solve = vmec_utils.run_vmec
+    evaluate = forward_model.metrics_from_equilibrium
 
-    def record_equilibrium(*args, **kwargs):
-        equilibrium = solve(*args, **kwargs)
-        equilibria.append(equilibrium)
-        return equilibrium
+    def record_metrics(equilibrium, settings):
+        metrics = evaluate(equilibrium, settings)
+        results.append((metrics, equilibrium))
+        return metrics
 
-    monkeypatch.setattr(vmec_utils, "run_vmec", record_equilibrium)
-
-    def record_metrics(boundary, settings):
-        result = model(boundary, settings=settings)
-        results.append(result)
-        return result
-
-    monkeypatch.setattr(forward_model, "forward_model", record_metrics)
+    monkeypatch.setattr(forward_model, "metrics_from_equilibrium", record_metrics)
     problem = problems.GeometricalProblem()
     assert problem.evaluate(boundary) == problem.evaluate(shifted)
-    original_metrics, shifted_metrics = results
-    original_equilibrium, shifted_equilibrium = equilibria
+    (original_metrics, original_equilibrium), (
+        shifted_metrics,
+        shifted_equilibrium,
+    ) = results
     assert original_metrics.flux_compression_in_regions_of_bad_curvature is not None
     assert shifted_metrics.flux_compression_in_regions_of_bad_curvature is not None
     np.testing.assert_allclose(
