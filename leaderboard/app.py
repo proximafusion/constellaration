@@ -24,10 +24,6 @@ from datasets import load_dataset
 from datasets.data_files import EmptyDatasetError
 from datasets.exceptions import DatasetNotFoundError
 from huggingface_hub import HfApi
-from leaderboard.display.formatting import make_results_link, make_user_link
-from leaderboard.display.leaderboard import ColumnFilter, Leaderboard, SelectColumns
-from leaderboard.display.theme import CSS, THEME, header_html
-from leaderboard.explore.tab import explore_tab
 from queue_hub import Hub, QueueBusy, guarded_commit, requests_hub
 from queue_store import QUEUED
 from queue_views import (
@@ -37,6 +33,11 @@ from queue_views import (
 )
 from submit import submit_boundary
 from worker import WORKER_ID, new_status, run_forever
+
+from leaderboard.display.formatting import make_results_link, make_user_link
+from leaderboard.display.leaderboard import ColumnFilter, Leaderboard, SelectColumns
+from leaderboard.display.theme import CSS, THEME, header_html
+from leaderboard.explore.tab import explore_tab
 
 logger = logging.getLogger(__name__)
 

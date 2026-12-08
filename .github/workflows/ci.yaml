@@ -79,7 +79,7 @@ jobs:
       - name: Install package with leaderboard extras
         run: python -m pip install .[test,leaderboard]
       - name: Test leaderboard Space
-        run: python -m pytest hugging_face_competition .github/scripts
+        run: python -m pytest leaderboard .github/scripts
 
   test-results:
     name: Test Results

@@ -6,7 +6,7 @@ colorTo: green
 sdk: gradio
 sdk_version: 6.33.0
 python_version: "3.12"
-app_file: hugging_face_competition/app.py
+app_file: leaderboard/app.py
 pinned: false
 hf_oauth: true
 hf_oauth_expiration_minutes: 480
@@ -23,7 +23,7 @@ This file is the Space's README: the sync workflow copies it to the root
 
 ## Layout
 
-This Space runs `hugging_face_competition/app.py` from the repository root on
+This Space runs `leaderboard/app.py` from the repository root on
 the gradio SDK, and imports `constellaration` from `src/` (it is not
 installed). With `CONSTELLARATION_ROLE=runner` the same `app.py` runs the
 evaluator instead (see `space.evaluator.md`). Otherwise it serves the
@@ -50,4 +50,4 @@ for it in `leaderboard/explore/tab.py`. Give its plots
 `elem_classes=[PLOT_CLASS]` so they are recoloured in dark mode.
 
 Tests sit next to the module they test, as `<module>_test.py`. Run them from
-the repository root with `pytest hugging_face_competition`.
+the repository root with `pytest leaderboard`.
