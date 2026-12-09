@@ -5,8 +5,7 @@ from typing import cast
 
 import gradio as gr
 import pandas as pd
-
-from leaderboard.display.leaderboard import (
+from ui.display.leaderboard import (
     BEST_VALUE_CSS,
     CSV_MAX_AGE,
     ColumnFilter,
