@@ -29,9 +29,9 @@ from queue_views import (
     submission_queue_frame,
 )
 from submit import submit_design
-from utils import load_results
+from utils import backfill_rows, load_results
 from version import CONSTELLARATION_VERSION
-from worker import WORKER_ID, new_status, run_forever
+from worker import BACKFILL_ENABLED, WORKER_ID, new_status, run_forever
 
 from leaderboard.display.formatting import make_results_link, make_user_link
 from leaderboard.display.leaderboard import ColumnFilter, Leaderboard, SelectColumns
@@ -387,6 +387,7 @@ def main() -> None:
         threading.Thread(
             target=run_forever,
             args=(requests_hub(), WORKER_ID, status),
+            kwargs={"results": backfill_rows if BACKFILL_ENABLED else None},
             daemon=True,
         ).start()
         runner_interface(status).launch(theme=THEME, css=CSS)

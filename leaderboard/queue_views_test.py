@@ -1,4 +1,4 @@
-from queue_store import FAILED, FINISHED, PENDING, QUEUED, RUNNING
+from queue_store import BACKFILL, FAILED, FINISHED, PENDING, QUEUED, RUNNING
 from queue_views import (
     evaluation_queue_frame,
     my_submissions_frame,
@@ -76,3 +76,9 @@ def test_my_submissions_empty_when_logged_out():
     frame = my_submissions_frame(SNAP, None)
     assert frame.empty
     assert "error" in frame.columns
+
+
+def test_evaluation_queue_lists_backfills_last():
+    backfill = _rec("carol", BACKFILL, "2025-01-01T00:00:00", "2025-01-01T00:00:00")
+    frame = evaluation_queue_frame({**SNAP, "h": backfill})
+    assert list(frame["status"]) == [RUNNING, PENDING, BACKFILL]

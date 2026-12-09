@@ -3,7 +3,7 @@
 from operator import itemgetter
 
 import pandas as pd
-from queue_store import PENDING, QUEUED, RUNNING
+from queue_store import BACKFILL, PENDING, QUEUED, RUNNING
 
 EVALUATION_QUEUE_COLUMNS = [
     "user",
@@ -39,6 +39,10 @@ def _row(record: dict) -> dict:
     }
 
 
+def _is_backfill(record: dict) -> bool:
+    return record["status"] == BACKFILL
+
+
 def _promoted_key(record: dict) -> str:
     return record["promoted_at"] or ""
 
@@ -52,8 +56,10 @@ def _frame(records: list[dict], columns: list[str]) -> pd.DataFrame:
 
 
 def evaluation_queue_frame(snapshot: dict[str, dict]) -> pd.DataFrame:
-    records = [r for r in snapshot.values() if r["status"] in (PENDING, RUNNING)]
+    active = (PENDING, RUNNING, BACKFILL)
+    records = [r for r in snapshot.values() if r["status"] in active]
     records.sort(key=_promoted_key)
+    records.sort(key=_is_backfill)  # stable: backfills last, as they are claimed
     return _frame(records, EVALUATION_QUEUE_COLUMNS)
 
 

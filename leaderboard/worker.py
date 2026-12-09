@@ -21,10 +21,13 @@ from queue_store import (
     PENDING,
     RUNNING,
     STALE_AFTER,
+    next_backfill,
     next_claim,
     promotions,
+    queue_idle,
 )
-from utils import write_results
+from utils import backfill_rows, write_results
+from version import CONSTELLARATION_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +36,8 @@ WORKER_ID = os.environ.get(
     "CONSTELLARATION_WORKER_ID", f"{socket.gethostname()}-{os.getpid()}"
 )
 LOST = "LOST"
+# Re-run old designs on the current version while the queue is idle.
+BACKFILL_ENABLED = os.environ.get("CONSTELLARATION_BACKFILL", "1") != "0"
 
 
 def _utcnow() -> datetime:
@@ -86,6 +91,32 @@ def decide_finish(
     return {path: finished}, True
 
 
+def decide_backfill(
+    snapshot: dict[str, dict],
+    results: Callable[[], list[dict]],
+    clock: Callable[[], datetime],
+) -> tuple[dict[str, dict], str] | None:
+    if not queue_idle(snapshot):  # don't load results while work waits
+        return None
+    record = next_backfill(snapshot, results(), CONSTELLARATION_VERSION, clock())
+    if record is None:
+        return None
+    path = record["submission_filename"]
+    return {path: record}, path
+
+
+def backfill(
+    hub: Hub, results: Callable[[], list[dict]], clock: Callable[[], datetime]
+) -> str | None:
+    """Add one BACKFILL record if the queue is idle. Never raises."""
+    decide = partial(decide_backfill, results=results, clock=clock)
+    try:
+        return guarded_commit(hub, decide, "Backfill an old design")
+    except Exception:  # never let backfilling stop real evaluations
+        logger.exception("Backfill failed")
+        return None
+
+
 def promote(hub: Hub, clock: Callable[[], datetime] = _utcnow) -> int:
     decide = partial(decide_promotion, clock=clock)
     return guarded_commit(hub, decide, "Promote queued submissions") or 0
@@ -136,9 +167,13 @@ def run_once(
     evaluate: Callable = evaluate_problem,
     write: Callable = write_results,
     clock: Callable[[], datetime] = _utcnow,
+    results: Callable[[], list[dict]] | None = None,
 ) -> str | None:
+    """One poll. With `results`, an idle queue backfills from them first."""
     status["last_poll"] = clock().isoformat()
     promote(hub, clock)
+    if results is not None:
+        backfill(hub, results, clock)
     claimed = claim(hub, worker_id, clock)
     if claimed is None:
         return None
@@ -180,10 +215,11 @@ def run_forever(
     evaluate: Callable = evaluate_problem,
     write: Callable = write_results,
     clock: Callable[[], datetime] = _utcnow,
+    results: Callable[[], list[dict]] | None = None,
 ) -> None:
     while True:
         try:
-            outcome = run_once(hub, worker_id, status, evaluate, write, clock)
+            outcome = run_once(hub, worker_id, status, evaluate, write, clock, results)
         except Exception:
             logger.exception("Worker loop error")
             outcome = None
@@ -193,4 +229,9 @@ def run_forever(
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    run_forever(requests_hub(), WORKER_ID, new_status())
+    run_forever(
+        requests_hub(),
+        WORKER_ID,
+        new_status(),
+        results=backfill_rows if BACKFILL_ENABLED else None,
+    )

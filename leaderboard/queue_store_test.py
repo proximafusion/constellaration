@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from queue_store import (
+    BACKFILL,
     FAILED,
     FINISHED,
     PENDING,
@@ -11,6 +12,7 @@ from queue_store import (
     find_duplicate,
     is_stale,
     new_record,
+    next_backfill,
     next_claim,
     promotions,
     queue_position,
@@ -213,3 +215,61 @@ def test_new_record_fields():
     assert r["submission_time"] == "2026-12-03T10:00:00"
     assert r["submission_filename"] == "g/v/2026-12-03T10-00-00_alice.json"
     assert r["design_sha256"] == hashlib.sha256(b'{"x": 1}').hexdigest()
+
+
+def _result(user, score, design, submitted, version="old", problem="geometrical"):
+    return {
+        "user": user,
+        "problem_type": problem,
+        "score": score,
+        "design_json": design,
+        "evaluator_version": version,
+        "submission_time": submitted,
+        "submission_filename": f"{problem}/{version}/{submitted}_{user}.json",
+    }
+
+
+def _backfill_order(snapshot, results):
+    """The designs `next_backfill` picks, in order, finishing each one."""
+    picked = []
+    for i in range(10):
+        record = next_backfill(snapshot, results, "new", NOW + timedelta(seconds=i))
+        if record is None:
+            return picked
+        assert record["status"] == BACKFILL
+        picked.append(record["design_json"])
+        snapshot[record["submission_filename"]] = {**record, "status": FINISHED}
+    raise AssertionError("next_backfill never ran out")
+
+
+def test_next_backfill_takes_each_users_best_first():
+    results = [
+        _result("alice", 0.5, "a2", "2026-01-01T00:00:00"),
+        _result("alice", 0.9, "a1", "2026-01-03T00:00:00"),
+        _result("bob", 0.7, "b1", "2026-01-02T00:00:00"),
+        _result("bob", 0.6, "c1", "2026-01-04T00:00:00", problem="max_beta"),
+    ]
+    # Rank 1 of every user and problem, oldest first; then rank 2.
+    assert _backfill_order({}, results) == ["b1", "a1", "c1", "a2"]
+
+
+def test_next_backfill_skips_what_was_tried_on_the_current_version(make_record):
+    results = [
+        _result("alice", 0.9, "tried", "2026-01-01T00:00:00"),
+        _result("alice", 0.8, "twice", "2026-01-02T00:00:00"),
+        _result("alice", 0.7, "twice", "2026-01-03T00:00:00"),
+        _result("alice", 0.6, "current", "2026-01-04T00:00:00", version="new"),
+        _result("test", 0.5, "test user", "2026-01-05T00:00:00"),
+    ]
+    sha = hashlib.sha256(b"tried").hexdigest()
+    path, failed = make_record(
+        "alice", "geometrical", FAILED, "2026-01-06T00:00:00", sha=sha, version="new"
+    )
+    assert _backfill_order({path: failed}, results) == ["twice"]
+
+
+@pytest.mark.parametrize("status", [QUEUED, PENDING, RUNNING, BACKFILL])
+def test_next_backfill_waits_for_other_work(make_record, status):
+    path, record = make_record("bob", "geometrical", status, "2026-01-06T00:00:00")
+    results = [_result("alice", 0.9, "a1", "2026-01-01T00:00:00")]
+    assert next_backfill({path: record}, results, "new", NOW) is None

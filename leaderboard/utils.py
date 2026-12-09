@@ -64,6 +64,29 @@ def _download_results(sha: str | None) -> pd.DataFrame:
     return latest_evaluations(cast(pd.DataFrame, ds.to_pandas()))
 
 
+BACKFILL_COLUMNS = [
+    "user",
+    "problem_type",
+    "score",
+    "design_json",
+    "evaluator_version",
+    "submission_time",
+    "submission_filename",
+]
+
+
+def backfill_rows() -> list[dict]:
+    """The leaderboard's results as rows for `queue_store.next_backfill`."""
+    frame = load_results()
+    if not set(BACKFILL_COLUMNS) - {"evaluator_version"} <= set(frame.columns):
+        return []
+    frame = frame.reindex(columns=BACKFILL_COLUMNS)
+    frame = frame.dropna(subset=["score", "design_json"])
+    frame["evaluator_version"] = frame["evaluator_version"].astype(object)
+    frame = frame.where(frame.notna(), None)
+    return cast(list[dict], frame.to_dict("records"))
+
+
 def latest_evaluations(frame: pd.DataFrame) -> pd.DataFrame:
     """Keep one result per submission: its highest evaluation.
 

@@ -6,12 +6,16 @@ import posixpath
 import re
 from datetime import UTC, datetime
 from functools import partial
+from operator import itemgetter
 
 QUEUED = "QUEUED"
 PENDING = "PENDING"
 RUNNING = "RUNNING"
 FINISHED = "FINISHED"
 FAILED = "FAILED"
+# An old design re-run on the current version while the queue is idle. It
+# waits behind every PENDING record and takes none of its user's slots.
+BACKFILL = "BACKFILL"
 
 STALE_AFTER: float = float(os.environ.get("CONSTELLARATION_STALE_AFTER", "172800"))
 
@@ -172,6 +176,85 @@ def next_claim(
         if r["promoted_at"] is not None
         and (r["status"] == PENDING or is_stale(r, now, stale_after))
     ]
-    if not candidates:
+    if candidates:
+        return min(candidates)[1]
+    backfills = [
+        (r["submission_time"], p)
+        for p, r in snapshot.items()
+        if r["status"] == BACKFILL
+    ]
+    return min(backfills)[1] if backfills else None
+
+
+def _design_sha256(design_json: str) -> str:
+    return hashlib.sha256(design_json.encode("utf-8")).hexdigest()
+
+
+def _old_designs(results: list[dict], version: str) -> dict[tuple, dict]:
+    """Results scored on another version, by (user, problem, design hash).
+
+    A design submitted more than once is kept once, with its best score.
+    """
+    best: dict[tuple, dict] = {}
+    for result in results:
+        if result.get("evaluator_version") == version or result["user"] == "test":
+            continue
+        key = (
+            result["user"],
+            result["problem_type"],
+            _design_sha256(result["design_json"]),
+        )
+        if key not in best or result["score"] > best[key]["score"]:
+            best[key] = result
+    return best
+
+
+def queue_idle(snapshot: dict[str, dict]) -> bool:
+    """Whether no record is waiting or running."""
+    waiting = (QUEUED, PENDING, RUNNING, BACKFILL)
+    return all(r["status"] not in waiting for r in snapshot.values())
+
+
+def next_backfill(
+    snapshot: dict[str, dict], results: list[dict], version: str, now: datetime
+) -> dict | None:
+    """The BACKFILL record to add, or None while other work is waiting.
+
+    Every user's best design on each problem goes first, then their second
+    best, and so on; within a rank, the oldest submission first.
+    """
+    if not queue_idle(snapshot):
         return None
-    return min(candidates)[1]
+    tried = {
+        (r["user"], r["problem_type"], r["design_sha256"])
+        for r in snapshot.values()
+        if r["constellaration_version"] == version
+    }
+    # Rank among all of a user's old designs, tried or not, so a rank stays
+    # put as the designs above it are done.
+    by_owner: dict[tuple[str, str], list[tuple[tuple, dict]]] = {}
+    for key, result in _old_designs(results, version).items():
+        by_owner.setdefault(key[:2], []).append((key, result))
+    ranked: list[tuple[int, str, str, dict]] = []
+    for owned in by_owner.values():
+        owned.sort(key=lambda pair: pair[1]["score"], reverse=True)
+        ranked.extend(
+            (rank, r["submission_time"], r["submission_filename"], r)
+            for rank, (key, r) in enumerate(owned)
+            if key not in tried
+        )
+    if not ranked:
+        return None
+    best = min(ranked, key=itemgetter(0, 1, 2))[3]
+    timestamp = now.isoformat()
+    record = new_record(
+        best["problem_type"], best["user"], version, best["design_json"], timestamp
+    )
+    if record["submission_filename"] in snapshot:  # same user, same instant
+        return None
+    record.update(
+        status=BACKFILL,
+        promoted_at=timestamp,  # lets a stale claim on it be taken over
+        resubmitted_from=best["submission_filename"],
+    )
+    return record
