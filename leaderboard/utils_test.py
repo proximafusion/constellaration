@@ -3,6 +3,8 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
+import datasets
+import pandas as pd
 import pytest
 import utils
 from queue_store import new_record
@@ -96,3 +98,27 @@ def test_list_feasibility_is_averaged_when_no_objective(recording_api, uploads):
 
 def test_get_user_is_removed():
     assert not hasattr(utils, "get_user")
+
+
+def test_load_results_downloads_only_when_the_dataset_changes(monkeypatch):
+    loads = []
+
+    def load_dataset(*_args, revision, **_kwargs):
+        loads.append(revision)
+        return datasets.Dataset.from_pandas(pd.DataFrame({"user": [revision]}))
+
+    monkeypatch.setattr(utils, "load_dataset", load_dataset)
+    head = {"sha": "a"}
+    now = {"t": 0.0}
+    load = partial(
+        utils.load_results, cache={}, head=lambda: head["sha"], clock=lambda: now["t"]
+    )
+    load()
+    now["t"] = 100.0
+    assert list(load()["user"]) == ["a"]
+    head["sha"] = "b"
+    now["t"] = 110.0  # within the head-check interval: still the cached frame
+    assert list(load()["user"]) == ["a"]
+    now["t"] = 200.0
+    assert list(load()["user"]) == ["b"]
+    assert loads == ["a", "b"]
