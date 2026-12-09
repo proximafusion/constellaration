@@ -229,3 +229,12 @@ def test_reload_refreshes_filter_choices_from_an_empty_start():
     current["frame"] = _frame()
     _table, _csv, choices = _view(demo, "load")(list(_frame().columns), "", [])
     assert choices["choices"] == sorted(_frame()["problem type"].unique())
+
+
+def test_filter_default_applies_to_the_first_table():
+    with gr.Blocks():
+        table = Leaderboard(
+            value=_frame(),
+            filter_columns=[ColumnFilter("problem type", default=["mhd_stable"])],
+        )
+    assert [row[1] for row in table.value["data"]] == ["mhd_stable"]

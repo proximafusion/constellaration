@@ -23,8 +23,9 @@ from pandas.io.formats.style import Styler
 class ColumnFilter:
     """A checkbox-group filter over the distinct values of one column."""
 
-    def __init__(self, column, type="checkboxgroup", label=None):
+    def __init__(self, column, type="checkboxgroup", label=None, default=None):
         self.column = column
+        self.default = default or []
         self.type = type
         self.label = label or column
 
@@ -229,13 +230,17 @@ def Leaderboard(
             df, highlight_columns, integer_columns, group_by=highlight_group_by
         )
 
-    # The parameter names are the API endpoint's parameter names.
-    def view(columns, search, *filter_values):
-        frame = search_rows(current_frame(), search, search_columns)
+    def apply_filters(frame: pd.DataFrame, filter_values) -> pd.DataFrame:
         for flt, chosen in zip(filter_columns, filter_values):
             if chosen and flt.column in frame.columns:
                 column = cast(pd.Series, frame[flt.column])
                 frame = cast(pd.DataFrame, frame[column.astype(str).isin(list(chosen))])
+        return frame
+
+    # The parameter names are the API endpoint's parameter names.
+    def view(columns, search, *filter_values):
+        frame = search_rows(current_frame(), search, search_columns)
+        frame = apply_filters(frame, filter_values)
         # Honour the selection but keep the canonical column order, and never
         # drop columns the user isn't allowed to deselect.
         keep = [
@@ -281,7 +286,8 @@ def Leaderboard(
     )
     filter_boxes = [
         gr.CheckboxGroup(
-            choices=filter_choices(value, flt),
+            choices=filter_choices(value, flt, flt.default),
+            value=flt.default,
             label=flt.label,
         )
         for flt in filter_columns
@@ -292,7 +298,10 @@ def Leaderboard(
         for c in all_columns
         if c in select_columns.default_selection or c in select_columns.cant_deselect
     ]
-    default_frame = cast(pd.DataFrame, value[default_keep])
+    default_filters = [flt.default for flt in filter_columns]
+    default_frame = cast(
+        pd.DataFrame, apply_filters(value, default_filters)[default_keep]
+    )
     table = gr.Dataframe(
         value=render(default_frame),
         datatype=[type_of[c] for c in default_keep],

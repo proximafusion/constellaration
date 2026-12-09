@@ -92,8 +92,10 @@ def test_get_leaderboard_columns_and_hides_test_user():
         "problem type",
         "user",
         "score",
+        "version",
         "full results",
     ]
+    assert set(frame["version"]) == {"unknown"}
     assert not frame["user"].str.contains(">test<").any()
 
 
