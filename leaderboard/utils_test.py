@@ -154,3 +154,25 @@ def test_backfill_rows_keeps_scored_designs(monkeypatch):
     [row] = utils.backfill_rows()
     assert row["user"] == "a"
     assert row["evaluator_version"] is None
+
+
+def test_download_results_accepts_files_with_different_columns(tmp_path, monkeypatch):
+    """A later file with an extra column must not break the schema of earlier ones."""
+    plain = tmp_path / "geometrical" / "0.4.0"
+    later = tmp_path / "geometrical" / "0.4.1"
+    plain.mkdir(parents=True)
+    later.mkdir(parents=True)
+    for name in ["a", "b", "c"]:
+        record = {"submission_filename": f"{name}.json", "user": name, "score": 1.0}
+        (plain / f"{name}_eval0.json").write_text(json.dumps(record))
+    backfill = {
+        "submission_filename": "d.json",
+        "user": "d",
+        "resubmitted_from": "a.json",
+    }
+    (later / "d_eval0.json").write_text(json.dumps(backfill))
+    monkeypatch.setattr(utils, "results_repo", str(tmp_path))
+    frame = utils._download_results(None).set_index("user")
+    assert sorted(frame.index) == ["a", "b", "c", "d"]
+    assert frame.loc["d", "resubmitted_from"] == "a.json"
+    assert frame.loc["a", "resubmitted_from"] is None
