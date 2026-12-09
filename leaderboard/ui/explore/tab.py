@@ -7,9 +7,8 @@ plots `elem_classes=[PLOT_CLASS]` so they follow dark mode.
 """
 
 import gradio as gr
-
-from leaderboard.display.theme import PLOT_CLASS
-from leaderboard.explore import boundary
+from ui.display.theme import PLOT_CLASS
+from ui.explore import boundary
 
 
 def explore_tab() -> gr.Tab:

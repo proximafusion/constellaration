@@ -1,4 +1,4 @@
-from leaderboard.display.formatting import make_results_link, make_user_link
+from ui.display.formatting import make_results_link, make_user_link
 
 
 def test_user_link_points_to_profile():
