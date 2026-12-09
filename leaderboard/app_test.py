@@ -266,6 +266,7 @@ def test_runner_role_builds_status_page():
     text = app.runner_status_markdown(status)
     assert isinstance(demo, gr.Blocks)
     assert "Last evaluated" in text
+    assert f"constellaration version: {app.CONSTELLARATION_VERSION}" in text
 
 
 def counting_read(reads: list, read, sha: str) -> dict[str, dict]:
