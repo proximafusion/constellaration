@@ -214,7 +214,7 @@ def write_results(
         out["feasibility"] = sum(out["feasibility"]) / len(out["feasibility"])
 
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
-        json.dump(out, tmp)
+        json.dump(out, tmp, indent=4)
         tmp.flush()
         tmp_name = tmp.name
 

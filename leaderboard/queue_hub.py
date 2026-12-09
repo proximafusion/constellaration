@@ -96,7 +96,7 @@ def hf_commit(
     api: HfApi, repo_id: str, files: dict[str, dict], parent: str, message: str
 ) -> str:
     operations = [
-        CommitOperationAdd(path, json.dumps(record).encode())
+        CommitOperationAdd(path, json.dumps(record, indent=4).encode())
         for path, record in files.items()
     ]
     try:
