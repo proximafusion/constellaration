@@ -28,5 +28,5 @@ def boundary_figure(result_filename: str) -> go.Figure:
     For mhd_stable, which takes a list of Designs, the first one is drawn.
     """
     data = json.loads(Path(read_result_from_hub(result_filename)).read_text())
-    designs = load_designs(data["problem_type"], data["boundary_json"])
+    designs = load_designs(data["problem_type"], data["design_json"])
     return plot_surface(designs[0].boundary)
