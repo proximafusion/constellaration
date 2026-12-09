@@ -212,4 +212,4 @@ def test_new_record_fields():
     assert r["claim_id"] is None
     assert r["submission_time"] == "2026-12-03T10:00:00"
     assert r["submission_filename"] == "g/v/2026-12-03T10-00-00_alice.json"
-    assert r["boundary_sha256"] == hashlib.sha256(b'{"x": 1}').hexdigest()
+    assert r["design_sha256"] == hashlib.sha256(b'{"x": 1}').hexdigest()

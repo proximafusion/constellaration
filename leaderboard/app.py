@@ -28,7 +28,7 @@ from queue_views import (
     my_submissions_frame,
     submission_queue_frame,
 )
-from submit import submit_boundary
+from submit import submit_design
 from utils import load_results
 from version import CONSTELLARATION_VERSION
 from worker import WORKER_ID, new_status, run_forever
@@ -135,11 +135,11 @@ def admin_evaluate(
 
 def submit(
     problem_type,
-    boundary_file,
+    design_file,
     profile: gr.OAuthProfile | None,
     cache: dict[str, tuple[float, dict[str, dict]]] = SNAPSHOT_CACHE,
 ) -> dict:
-    message = submit_boundary(problem_type, boundary_file, profile)
+    message = submit_design(problem_type, design_file, profile)
     cache.clear()  # so My submissions shows the new record
     return show_output_box(message)
 
@@ -330,7 +330,7 @@ def gradio_interface() -> gr.Blocks:
                     with gr.Column():
                         problem_type = gr.Dropdown(PROBLEM_TYPES, label="Problem Type")
                     with gr.Column():
-                        boundary_file = gr.File(label="Design JSON file (.json)")
+                        design_file = gr.File(label="Design JSON file (.json)")
 
                 submit_btn = gr.Button("Submit")
                 message = gr.Textbox(label="Status", lines=1, visible=False)
@@ -347,7 +347,7 @@ def gradio_interface() -> gr.Blocks:
                 demo.load(my_submissions, outputs=[mine])
 
                 submit_btn.click(disable_button, outputs=[submit_btn]).then(
-                    submit, inputs=[problem_type, boundary_file], outputs=[message]
+                    submit, inputs=[problem_type, design_file], outputs=[message]
                 ).then(enable_button, outputs=[submit_btn]).then(
                     my_submissions, outputs=[mine]
                 )

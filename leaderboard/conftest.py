@@ -31,7 +31,7 @@ def build_record(
         "problem_type": problem,
         "user": user,
         "constellaration_version": version,
-        "boundary_sha256": sha,
+        "design_sha256": sha,
         "status": status,
         "promoted_at": promoted,
         "started_at": started,

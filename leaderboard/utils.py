@@ -132,7 +132,7 @@ QUEUE_FIELDS = {
     "error",
     "worker_id",
     "claim_id",
-    "boundary_sha256",
+    "design_sha256",
 }
 
 

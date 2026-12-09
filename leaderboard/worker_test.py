@@ -210,7 +210,7 @@ def test_evaluate_reads_record_file(hub, hub_state):
     path = _add(hub, 0, PENDING)
     seen: dict = {}
     _run_once(hub, _new_calls(), evaluate=partial(_recording_evaluate, seen))
-    assert seen["boundary_json"] == hub_state["files"][path]["boundary_json"]
+    assert seen["design_json"] == hub_state["files"][path]["design_json"]
 
 
 def test_two_workers_claim_each_record_once(hub, hub_state):
@@ -236,7 +236,7 @@ def _checked_commit(commit, hub_state, files, parent, message):
 
 
 def _submit(hub, tmp_path, profile, i):
-    submit.submit_boundary("geometrical", _upload_n(tmp_path, i), profile, hub)
+    submit.submit_design("geometrical", _upload_n(tmp_path, i), profile, hub)
 
 
 def test_slots_never_exceed_five_under_concurrency(hub, hub_state, tmp_path):

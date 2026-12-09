@@ -50,7 +50,7 @@ def evaluate_problem(
 ) -> problems.EvaluationSingleObjective | problems.EvaluationMultiObjective:
     """Score the submission record in `input_file` on `problem_type`."""
     record = json.loads(Path(input_file).read_text())
-    designs = check_submission(problem_type, record["boundary_json"])
+    designs = check_submission(problem_type, record["design_json"])
     design = designs[0]
 
     print("Starting evaluation.")
