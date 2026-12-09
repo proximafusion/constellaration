@@ -15,14 +15,11 @@ import os
 import threading
 import time
 from functools import partial
-from typing import Callable, cast
+from typing import Callable
 
 import gradio as gr
 import pandas as pd
 from about import PROBLEM_TYPES, results_repo
-from datasets import load_dataset
-from datasets.data_files import EmptyDatasetError
-from datasets.exceptions import DatasetNotFoundError
 from huggingface_hub import HfApi
 from queue_hub import Hub, QueueBusy, guarded_commit, requests_hub
 from queue_store import QUEUED
@@ -32,6 +29,7 @@ from queue_views import (
     submission_queue_frame,
 )
 from submit import submit_boundary
+from utils import load_results
 from worker import WORKER_ID, new_status, run_forever
 
 from leaderboard.display.formatting import make_results_link, make_user_link
@@ -160,28 +158,7 @@ HEADER_LINKS = [
 
 
 def get_leaderboard() -> pd.DataFrame:
-    try:
-        # Explicit data_files: otherwise `datasets` infers splits from path names,
-        # and a `.dev` version directory makes every result a validation row.
-        ds = load_dataset(
-            results_repo,
-            data_files="**/*.json",
-            split="train",
-            download_mode="force_redownload",
-        )
-    except EmptyDatasetError:
-        # The dataset exists but holds no results yet.
-        return pd.DataFrame(columns=pd.Index(LEADERBOARD_COLUMNS))
-    except (DatasetNotFoundError, FileNotFoundError):
-        # Missing, or private and HF_TOKEN can't read it: show an empty board.
-        logger.warning(
-            "Results dataset %s not found or not readable; check that HF_TOKEN "
-            "has read access to it. Showing an empty leaderboard.",
-            results_repo,
-        )
-        return pd.DataFrame(columns=pd.Index(LEADERBOARD_COLUMNS))
-    # `to_pandas` keeps the columns of an empty dataset; `pd.DataFrame` doesn't.
-    full_df = cast(pd.DataFrame, ds.to_pandas())
+    full_df = load_results().copy()  # shared cache: don't change it in place
     if "result_filename" not in full_df.columns:
         return pd.DataFrame(columns=pd.Index(LEADERBOARD_COLUMNS))
     full_df["full results"] = (

@@ -1,10 +1,8 @@
 import json
 
-import datasets
 import gradio as gr
 import pandas as pd
 import pytest
-from datasets.exceptions import DatasetNotFoundError
 
 from leaderboard.explore import boundary
 
@@ -59,21 +57,26 @@ def test_boundary_figure_plots_the_result_boundary(monkeypatch, tmp_path):
 
 
 def test_result_filenames_lists_results(monkeypatch):
-    frame = pd.DataFrame({"result_filename": ["a_results.json", "b_results.json"]})
+    frame = pd.DataFrame(
+        {
+            "user": ["alice", "test", "bob"],
+            "result_filename": ["a_results.json", "t_results.json", "b_results.json"],
+        }
+    )
     monkeypatch.setattr(
         boundary,
-        "load_dataset",
-        lambda *_a, **_k: datasets.Dataset.from_pandas(frame),
+        "load_results",
+        lambda: frame,
     )
     assert boundary.result_filenames() == ["a_results.json", "b_results.json"]
 
 
 def test_result_filenames_empty_dataset(monkeypatch):
-    frame = pd.DataFrame(columns=pd.Index(["result_filename"]))
+    frame = pd.DataFrame(columns=pd.Index(["user", "result_filename"]))
     monkeypatch.setattr(
         boundary,
-        "load_dataset",
-        lambda *_a, **_k: datasets.Dataset.from_pandas(frame),
+        "load_results",
+        lambda: frame,
     )
     assert boundary.result_filenames() == []
 
@@ -82,14 +85,6 @@ def test_result_filenames_wraps_load_errors(monkeypatch):
     def fail(*_a, **_k):
         raise ConnectionError("offline")
 
-    monkeypatch.setattr(boundary, "load_dataset", fail)
+    monkeypatch.setattr(boundary, "load_results", fail)
     with pytest.raises(gr.Error, match="Could not load results"):
         boundary.result_filenames()
-
-
-def test_result_filenames_empty_when_dataset_missing(monkeypatch):
-    def missing(*_a, **_k):
-        raise DatasetNotFoundError("no such dataset")
-
-    monkeypatch.setattr(boundary, "load_dataset", missing)
-    assert boundary.result_filenames() == []
