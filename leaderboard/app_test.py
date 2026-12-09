@@ -1,6 +1,8 @@
 from functools import partial
 from operator import itemgetter
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import about
 import app
@@ -324,3 +326,39 @@ def test_get_leaderboard_reads_results_under_dev_versions(tmp_path, monkeypatch)
     monkeypatch.setattr(utils, "results_repo", str(tmp_path))
     frame = app.get_leaderboard()
     assert list(frame["user"].str.contains("alice")) == [True]
+
+
+ADMIN_ORGS = [{"name": "proxima-fusion", "roleInOrg": "admin"}]
+
+
+def _whoami_by_token(orgs_of: dict, token: str) -> SimpleNamespace:
+    return SimpleNamespace(whoami=lambda: {"orgs": orgs_of[token]})
+
+
+@pytest.fixture
+def admin_hub(monkeypatch):
+    orgs_of = {"admin-token": ADMIN_ORGS, "user-token": []}
+    monkeypatch.setattr(app, "HfApi", lambda token: _whoami_by_token(orgs_of, token))
+    monkeypatch.setattr(app, "requests_hub", lambda: "hub")
+    monkeypatch.setattr(app, "requeue", lambda filename, _hub: f"Requeued {filename}")
+
+
+def _bearer(token: str) -> gr.Request:
+    headers = {"authorization": f"Bearer {token}"}
+    return cast(gr.Request, SimpleNamespace(headers=headers))
+
+
+@pytest.mark.usefixtures("admin_hub")
+def test_admin_evaluate_takes_the_callers_bearer_token():
+    assert app.admin_evaluate("f.json", _bearer("admin-token"), None) == (
+        "Requeued f.json"
+    )
+    with pytest.raises(gr.Error, match="Not authorized"):
+        app.admin_evaluate("f.json", _bearer("user-token"), None)
+
+
+@pytest.mark.usefixtures("fake_results")
+def test_admin_endpoint_takes_only_a_filename():
+    demo = app.gradio_interface()
+    params = demo.get_api_info()["named_endpoints"]["/admin_evaluate"]["parameters"]
+    assert [p["parameter_name"] for p in params] == ["filename"]

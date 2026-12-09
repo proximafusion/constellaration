@@ -100,11 +100,30 @@ def requeue(
     return f"Requeued {filename}"
 
 
-def admin_evaluate(filename, hf_token):
-    # Re-run evaluation for an existing submission.
-    # Restricted to proxima-fusion org admins.
+def _caller_token(request: gr.Request, oauth_token: gr.OAuthToken | None) -> str | None:
+    """The caller's HF token: their Space login, else their API bearer token.
+
+    `gradio_client.Client(space, hf_token=...)` sends the bearer header.
+    """
+    if oauth_token is not None:
+        return oauth_token.token
+    scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
+    return token if scheme.lower() == "bearer" and token else None
+
+
+def admin_evaluate(
+    filename: str, request: gr.Request, oauth_token: gr.OAuthToken | None
+):
+    """Re-run evaluation for an existing submission.
+
+    Restricted to proxima-fusion org admins, identified by their own token
+    rather than a token passed as an input.
+    """
+    token = _caller_token(request, oauth_token)
+    if token is None:
+        raise gr.Error("Log in, or call the API with your HF token.")
     try:
-        orgs = HfApi(token=hf_token).whoami()["orgs"]
+        orgs = HfApi(token=token).whoami()["orgs"]
     except Exception:
         raise gr.Error("Invalid token.")
     if not any(
@@ -334,12 +353,11 @@ def gradio_interface() -> gr.Blocks:
                 )
 
                 admin_filename = gr.Textbox(visible=False)
-                admin_token = gr.Textbox(visible=False)
                 admin_output = gr.Textbox(visible=False)
                 admin_btn = gr.Button(visible=False)
                 admin_btn.click(
                     admin_evaluate,
-                    inputs=[admin_filename, admin_token],
+                    inputs=[admin_filename],
                     outputs=[admin_output],
                     api_name="admin_evaluate",
                 )
