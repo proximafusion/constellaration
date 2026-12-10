@@ -28,3 +28,9 @@ def test_css_targets_generic_plot_class():
 def test_logo_and_theme_load():
     assert LOGO_SVG.lstrip().startswith("<svg")
     assert THEME is not None
+
+
+def test_own_colours_class_opts_out_of_dark_recolouring():
+    from ui.display.theme import PLOT_OWN_COLORS_CLASS
+
+    assert f":not(.{PLOT_OWN_COLORS_CLASS})" in CSS

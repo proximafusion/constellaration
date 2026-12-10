@@ -362,19 +362,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 
 /* Explore plots in dark mode. Plotly can't follow the page's colour scheme, so
    figures are drawn for light mode and recoloured here: white text, navy-tint
-   grid, and the second trace in teal. Give every Explore plot
-   `elem_classes=[PLOT_CLASS]`. Plotly sets colours as inline styles, hence
-   `!important`. */
+   grid, and the second trace in teal (unless the plot also has
+   `PLOT_OWN_COLORS_CLASS`, for plots whose colours carry meaning). Give
+   every Explore plot `elem_classes=[PLOT_CLASS]`. Plotly sets colours as
+   inline styles, hence `!important`. */
 .dark .pf-plot .main-svg text { fill: #FFFFFF !important; }
 .dark .pf-plot .gridlayer path { stroke: #14233F !important; }
 .dark .pf-plot .point,
 .dark .pf-plot .scatterpts { stroke: #0D2447 !important; }
-.dark .pf-plot .scatterlayer .trace:nth-child(2) .js-line,
-.dark .pf-plot .legend .traces:nth-child(2) .js-line {
+.dark .pf-plot:not(.pf-plot-own-colors) .scatterlayer .trace:nth-child(2) .js-line,
+.dark .pf-plot:not(.pf-plot-own-colors) .legend .traces:nth-child(2) .js-line {
     stroke: #34CEB7 !important;
 }
-.dark .pf-plot .scatterlayer .trace:nth-child(2) .point,
-.dark .pf-plot .legend .traces:nth-child(2) .scatterpts {
+.dark .pf-plot:not(.pf-plot-own-colors) .scatterlayer .trace:nth-child(2) .point,
+.dark .pf-plot:not(.pf-plot-own-colors) .legend .traces:nth-child(2) .scatterpts {
     fill: #34CEB7 !important;
 }
 
@@ -395,6 +396,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 
 
 PLOT_CLASS = "pf-plot"
+# Add to PLOT_CLASS to keep a plot's trace colours in dark mode.
+PLOT_OWN_COLORS_CLASS = "pf-plot-own-colors"
 
 
 def header_html(
