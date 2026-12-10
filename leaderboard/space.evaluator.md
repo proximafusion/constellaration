@@ -38,8 +38,9 @@ page and has no login.
 ## Backfilling
 
 The leaderboard shows only results scored on the current constellaration
-version. When the queue is idle, the worker re-runs old designs on the current
-version, one at a time. It adds a request record with status `BACKFILL` under
+version. When a worker is free and no record is QUEUED, PENDING or BACKFILL, it
+re-runs an old design on the current version. A record RUNNING on another
+worker doesn't block this, so one long evaluation can't stall the backfill. It adds a request record with status `BACKFILL` under
 the original user, with `resubmitted_from` naming the original submission.
 
 - A BACKFILL record is claimed only when no record is PENDING, and takes none

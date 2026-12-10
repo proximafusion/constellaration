@@ -342,3 +342,20 @@ def test_idle_worker_backfills_an_old_design(hub, hub_state):
     assert record["resubmitted_from"] == old["submission_filename"]
     assert record["user"] == "alice"
     assert record["design_json"] == old["design_json"]
+
+
+def test_idle_worker_backfills_while_another_worker_runs(hub, hub_state):
+    running = _add(hub, 0, status=RUNNING, user="bob", claim_id="other")
+    old = {
+        "user": "alice",
+        "problem_type": "geometrical",
+        "score": 0.9,
+        "design_json": '{"old": 1}',
+        "evaluator_version": "0.9",
+        "submission_time": T0.isoformat(),
+        "submission_filename": "geometrical/0.9/old_alice.json",
+    }
+    path = worker.backfill(hub, lambda: [old], partial(_fixed, LATER))
+    assert path is not None
+    assert hub_state["files"][path]["status"] == BACKFILL
+    assert hub_state["files"][running]["status"] == RUNNING
