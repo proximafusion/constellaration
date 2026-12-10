@@ -11,6 +11,7 @@ import worker
 from about import MAX_EVAL_PER_PROBLEM
 from queue_hub import guarded_commit
 from queue_store import (
+    BACKFILL,
     FAILED,
     FINISHED,
     PENDING,
@@ -306,3 +307,55 @@ def test_empty_queue_sleeps_interval(hub):
     assert slept == [worker.RUNNER_INTERVAL]
     assert status["last_poll"] == LATER.isoformat()
     assert status["current"] is None
+
+
+def test_claims_pending_before_backfill(hub, hub_state):
+    backfill = _add(hub, 0, status=BACKFILL, promoted_at=T0.isoformat())
+    pending = _add(hub, 1, status=PENDING, user="bob")
+    assert slots_used(hub_state["files"], "alice", "geometrical", LATER, 0) == 0
+    claims = [_claim(hub), _claim(hub)]
+    assert [c[0] for c in claims if c is not None] == [pending, backfill]
+
+
+def test_idle_worker_backfills_an_old_design(hub, hub_state):
+    old = {
+        "user": "alice",
+        "problem_type": "geometrical",
+        "score": 0.9,
+        "design_json": '{"i": 0}',
+        "evaluator_version": "0.9",
+        "submission_time": T0.isoformat(),
+        "submission_filename": "geometrical/0.9/old_alice.json",
+    }
+    calls = _new_calls()
+    outcome = worker.run_once(
+        hub,
+        "w1",
+        worker.new_status(),
+        evaluate=partial(_fake_evaluate, calls),
+        write=partial(_fake_write, calls),
+        clock=partial(_fixed, LATER),
+        results=lambda: [old],
+    )
+    assert outcome == FINISHED
+    [record] = hub_state["files"].values()
+    assert record["resubmitted_from"] == old["submission_filename"]
+    assert record["user"] == "alice"
+    assert record["design_json"] == old["design_json"]
+
+
+def test_idle_worker_backfills_while_another_worker_runs(hub, hub_state):
+    running = _add(hub, 0, status=RUNNING, user="bob", claim_id="other")
+    old = {
+        "user": "alice",
+        "problem_type": "geometrical",
+        "score": 0.9,
+        "design_json": '{"old": 1}',
+        "evaluator_version": "0.9",
+        "submission_time": T0.isoformat(),
+        "submission_filename": "geometrical/0.9/old_alice.json",
+    }
+    path = worker.backfill(hub, lambda: [old], partial(_fixed, LATER))
+    assert path is not None
+    assert hub_state["files"][path]["status"] == BACKFILL
+    assert hub_state["files"][running]["status"] == RUNNING

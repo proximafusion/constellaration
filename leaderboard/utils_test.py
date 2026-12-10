@@ -137,3 +137,20 @@ def test_load_results_keeps_the_latest_evaluation_per_submission(monkeypatch):
     )
     frame = utils.load_results(cache={}, head=lambda: None)
     assert sorted(frame["result_filename"]) == ["a_eval1.json", "b_eval0.json"]
+
+
+def test_backfill_rows_keeps_scored_designs(monkeypatch):
+    rows = pd.DataFrame(
+        {
+            "user": ["a", "b"],
+            "problem_type": ["geometrical", "geometrical"],
+            "score": [0.5, None],
+            "design_json": ["{}", "{}"],
+            "submission_time": ["t1", "t2"],
+            "submission_filename": ["a.json", "b.json"],
+        }
+    )
+    monkeypatch.setattr(utils, "load_results", lambda: rows)
+    [row] = utils.backfill_rows()
+    assert row["user"] == "a"
+    assert row["evaluator_version"] is None
