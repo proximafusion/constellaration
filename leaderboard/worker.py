@@ -23,8 +23,8 @@ from queue_store import (
     STALE_AFTER,
     next_backfill,
     next_claim,
+    nothing_waiting,
     promotions,
-    queue_idle,
 )
 from utils import backfill_rows, write_results
 from version import CONSTELLARATION_VERSION
@@ -36,7 +36,7 @@ WORKER_ID = os.environ.get(
     "CONSTELLARATION_WORKER_ID", f"{socket.gethostname()}-{os.getpid()}"
 )
 LOST = "LOST"
-# Re-run old designs on the current version while the queue is idle.
+# Re-run old designs on the current version when nothing else is waiting.
 BACKFILL_ENABLED = os.environ.get("CONSTELLARATION_BACKFILL", "1") != "0"
 
 
@@ -96,7 +96,7 @@ def decide_backfill(
     results: Callable[[], list[dict]],
     clock: Callable[[], datetime],
 ) -> tuple[dict[str, dict], str] | None:
-    if not queue_idle(snapshot):  # don't load results while work waits
+    if not nothing_waiting(snapshot):  # don't load results while work waits
         return None
     record = next_backfill(snapshot, results(), CONSTELLARATION_VERSION, clock())
     if record is None:
@@ -108,7 +108,7 @@ def decide_backfill(
 def backfill(
     hub: Hub, results: Callable[[], list[dict]], clock: Callable[[], datetime]
 ) -> str | None:
-    """Add one BACKFILL record if the queue is idle. Never raises."""
+    """Add one BACKFILL record if nothing is waiting. Never raises."""
     decide = partial(decide_backfill, results=results, clock=clock)
     try:
         path = guarded_commit(hub, decide, "Backfill an old design")
@@ -175,7 +175,7 @@ def run_once(
     clock: Callable[[], datetime] = _utcnow,
     results: Callable[[], list[dict]] | None = None,
 ) -> str | None:
-    """One poll. With `results`, an idle queue backfills from them first."""
+    """One poll. With `results`, backfills from them first if nothing waits."""
     status["last_poll"] = clock().isoformat()
     promote(hub, clock)
     if results is not None:

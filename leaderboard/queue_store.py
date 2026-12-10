@@ -13,7 +13,7 @@ PENDING = "PENDING"
 RUNNING = "RUNNING"
 FINISHED = "FINISHED"
 FAILED = "FAILED"
-# An old design re-run on the current version while the queue is idle. It
+# An old design re-run on the current version when nothing else is waiting. It
 # waits behind every PENDING record and takes none of its user's slots.
 BACKFILL = "BACKFILL"
 
@@ -209,9 +209,13 @@ def _old_designs(results: list[dict], version: str) -> dict[tuple, dict]:
     return best
 
 
-def queue_idle(snapshot: dict[str, dict]) -> bool:
-    """Whether no record is waiting or running."""
-    waiting = (QUEUED, PENDING, RUNNING, BACKFILL)
+def nothing_waiting(snapshot: dict[str, dict]) -> bool:
+    """Whether no record is waiting to be promoted or claimed.
+
+    RUNNING records don't count: a worker only polls when it is evaluating
+    nothing, so a record running elsewhere must not keep it idle.
+    """
+    waiting = (QUEUED, PENDING, BACKFILL)
     return all(r["status"] not in waiting for r in snapshot.values())
 
 
@@ -223,7 +227,7 @@ def next_backfill(
     Every user's best design on each problem goes first, then their second
     best, and so on; within a rank, the oldest submission first.
     """
-    if not queue_idle(snapshot):
+    if not nothing_waiting(snapshot):
         return None
     tried = {
         (r["user"], r["problem_type"], r["design_sha256"])

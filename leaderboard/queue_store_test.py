@@ -268,8 +268,16 @@ def test_next_backfill_skips_what_was_tried_on_the_current_version(make_record):
     assert _backfill_order({path: failed}, results) == ["twice"]
 
 
-@pytest.mark.parametrize("status", [QUEUED, PENDING, RUNNING, BACKFILL])
+@pytest.mark.parametrize("status", [QUEUED, PENDING, BACKFILL])
 def test_next_backfill_waits_for_other_work(make_record, status):
     path, record = make_record("bob", "geometrical", status, "2026-01-06T00:00:00")
     results = [_result("alice", 0.9, "a1", "2026-01-01T00:00:00")]
     assert next_backfill({path: record}, results, "new", NOW) is None
+
+
+def test_next_backfill_is_not_blocked_by_a_running_record(make_record):
+    path, running = make_record("bob", "geometrical", RUNNING, "2026-01-06T00:00:00")
+    results = [_result("alice", 0.9, "a1", "2026-01-01T00:00:00")]
+    record = next_backfill({path: running}, results, "new", NOW)
+    assert record is not None
+    assert record["design_json"] == "a1"
