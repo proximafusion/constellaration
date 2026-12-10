@@ -367,6 +367,7 @@ def gradio_interface() -> gr.Blocks:
 def runner_status_markdown(status: dict) -> str:
     return (
         "# ConStellaration evaluator\n\n"
+        f"- constellaration version: {CONSTELLARATION_VERSION}\n"
         f"- Last poll: {status['last_poll'] or '—'}\n"
         f"- Evaluating: {status['current'] or '—'}\n"
         f"- Last evaluated: {status['last_outcome'] or '—'}\n"
