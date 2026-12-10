@@ -111,7 +111,10 @@ def backfill(
     """Add one BACKFILL record if the queue is idle. Never raises."""
     decide = partial(decide_backfill, results=results, clock=clock)
     try:
-        return guarded_commit(hub, decide, "Backfill an old design")
+        path = guarded_commit(hub, decide, "Backfill an old design")
+        if path is not None:
+            logger.info("Queued backfill %s", path)
+        return path
     except Exception:  # never let backfilling stop real evaluations
         logger.exception("Backfill failed")
         return None
@@ -119,7 +122,10 @@ def backfill(
 
 def promote(hub: Hub, clock: Callable[[], datetime] = _utcnow) -> int:
     decide = partial(decide_promotion, clock=clock)
-    return guarded_commit(hub, decide, "Promote queued submissions") or 0
+    count = guarded_commit(hub, decide, "Promote queued submissions") or 0
+    if count:
+        logger.info("Promoted %d submissions", count)
+    return count
 
 
 def claim(
@@ -176,8 +182,16 @@ def run_once(
         backfill(hub, results, clock)
     claimed = claim(hub, worker_id, clock)
     if claimed is None:
+        logger.debug("Queue empty")
         return None
     path, record = claimed
+    claimed_at = time.monotonic()
+    logger.info(
+        "Claimed %s (%s, claim %s)",
+        path,
+        record["problem_type"],
+        record["claim_id"],
+    )
     status["current"] = path
     try:
         fields: dict | None
@@ -203,6 +217,9 @@ def run_once(
         status["current"] = None
     if outcome == LOST:
         logger.warning("Lost the claim on %s; dropping its outcome", path)
+    logger.info(
+        "Finished %s: %s in %.1fs", path, outcome, time.monotonic() - claimed_at
+    )
     status["last_outcome"] = outcome
     return outcome
 
@@ -228,7 +245,10 @@ def run_forever(
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(
+        level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     run_forever(
         requests_hub(),
         WORKER_ID,
