@@ -13,33 +13,6 @@ class Branch(NamedTuple):
     jacobian: Float[jax.Array, "n_alpha n_eta"]
 
 
-def bounded_landreman_branch(
-    level: Float[jax.Array, " n_eta"],
-    alpha: Float[jax.Array, " n_alpha"],
-    d_modes: Float[jax.Array, " n_d_modes"],
-    s_modes: Float[jax.Array, "n_s_eta n_s_alpha"],
-    margin: float,
-) -> Branch:
-    """Integrate the inward slope from maximum to minimum in normalized level."""
-    n_s_eta, n_s_alpha = s_modes.shape
-    n_knots = max(d_modes.size + 2, 2 * n_s_eta + 1)
-    knots = jnp.linspace(0.0, jnp.pi, n_knots)
-    hats, integral, totals = _linear_hat_basis(level, n_knots)
-    harmonics = jnp.arange(1, d_modes.size + 1)
-    rate = jax.nn.softmax(-jnp.cos(knots[:, None] * harmonics) @ (harmonics * d_modes))
-    rate = 2.0 * (1.0 - margin) * rate / (totals @ rate)
-    # Equal inward slopes at the extrema match the curvatures of both branches.
-    taper = jnp.sin(knots).at[jnp.array([0, -1])].set(0.0)
-    eta_modes = taper[:, None] * jnp.cos(knots[:, None] * jnp.arange(n_s_eta))
-    alpha_modes = jnp.sin(alpha[:, None] * jnp.arange(1, n_s_alpha + 1))
-    split = jax.nn.sigmoid(alpha_modes @ (eta_modes @ s_modes).T)
-    left_rate = split * rate
-    return Branch(
-        x=jnp.pi * (margin * level + left_rate @ integral.T),
-        jacobian=margin + left_rate @ hats.T,
-    )
-
-
 class DudtMidpointBasis(NamedTuple):
     alpha: jax.Array
     position: jax.Array
@@ -116,23 +89,6 @@ def field_along_boozer_lines(
     origin = (alpha[:, None] - iota_tilde * jnp.pi) * xm
     frequencies = iota_tilde * xm - toroidal_modes
     return _sum_line_harmonics(x, origin, frequencies, bmnc)
-
-
-class _HatBasis(NamedTuple):
-    values: jax.Array
-    integral: jax.Array
-    totals: jax.Array
-
-
-def _linear_hat_basis(level: jax.Array, n_knots: int) -> _HatBasis:
-    step = 1.0 / (n_knots - 1)
-    offset = level[:, None] / step - jnp.arange(n_knots)
-    before = jnp.clip(offset + 1.0, 0.0, 1.0)
-    after = jnp.clip(offset, 0.0, 1.0)
-    integral = step * (0.5 * before**2 + after * (1.0 - 0.5 * after))
-    integral = integral.at[:, 0].add(-0.5 * step)
-    totals = jnp.full(n_knots, step).at[jnp.array([0, -1])].multiply(0.5)
-    return _HatBasis(jnp.maximum(1.0 - jnp.abs(offset), 0.0), integral, totals)
 
 
 @jax.custom_jvp

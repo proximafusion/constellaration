@@ -22,17 +22,11 @@ BENCHMARK_QI_DISTANCE_SETTINGS = qi_distance.QIDistanceEvaluationSettings(
         n_alpha=16,
         n_eta=32,
         max_residual_evaluations=1000,
-        solver="slsqp",
         jacobian_penalty="constraint",
     ),
-    parameterization="dudt",
-    seed_d_modes=tuple(
-        seed + (0.0,) * (_BENCHMARK_QI_DISTANCE_PROFILE_MODES - len(seed))
-        for seed in _BENCHMARK_QI_DISTANCE_SEEDS
-    ),
-    seed_s_modes_shape=(3, 11),
-    dudt_midpoint_seeds=_BENCHMARK_QI_DISTANCE_SEEDS,
-    dudt_well_modes=_BENCHMARK_QI_DISTANCE_PROFILE_MODES,
+    midpoint_modes_shape=(3, 11),
+    midpoint_seeds=_BENCHMARK_QI_DISTANCE_SEEDS,
+    well_modes=_BENCHMARK_QI_DISTANCE_PROFILE_MODES,
     maximum_plane="period_start",
 )
 """The Dudt QI distance whose edge values were correlated with NEO's epsilon effective
@@ -74,15 +68,13 @@ class ConstellarationMetrics(pydantic.BaseModel):
     beta_peaking_factor: float | None = None
 
     qi: float | None = None
-    qi_landreman: float | None = None
-    """The Landreman QI distance, summed over the Boozer surfaces as `qi` is."""
     qi_dudt: float | None = None
     """The Dudt QI distance, summed over the Boozer surfaces as `qi` is."""
     qi_distance_evaluations: list[qi_distance.QIDistanceEvaluation] | None = None
     """The QI distance fit on each Boozer surface: the minimizing target field, its
     convergence diagnostics and every seed run. Set whenever the QI distance is
     enabled, including where a fit that did not converge or folded withholds
-    `qi_landreman` or `qi_dudt`."""
+    `qi_dudt`."""
 
     mean_nemov_gamma_c: float | None = None
 
@@ -124,14 +116,7 @@ class ConstellarationSettings(pydantic.BaseModel):
     qi_settings: qi.QISettings | None = None
     """Enable the Goodman QI residual. Requires a Boozer preset."""
 
-    qi_distance_settings: qi_distance.QIDistanceEvaluationSettings | None = (
-        pydantic.Field(
-            default=None,
-            validation_alias=pydantic.AliasChoices(
-                "qi_distance_settings", "landreman_qi_settings"
-            ),
-        )
-    )
+    qi_distance_settings: qi_distance.QIDistanceEvaluationSettings | None = None
     """Enable the SciPy QI distance fit for reporting. Requires a Boozer preset."""
 
     gamma_c_settings: gamma_c.GammaCSettings | None = None
@@ -233,11 +218,7 @@ def metrics_from_equilibrium(
     metrics.qi_distance_evaluations = evaluations
     solutions = [evaluation.solution for evaluation in evaluations]
     if all(s.converged and s.orientation_preserved for s in solutions):
-        distance = sum(s.distance for s in solutions)
-        if distance_settings.parameterization == "landreman":
-            metrics.qi_landreman = distance
-        else:
-            metrics.qi_dudt = distance
+        metrics.qi_dudt = sum(s.distance for s in solutions)
     return metrics
 
 
@@ -246,7 +227,7 @@ def qi_distance_evaluations(
     n_field_periods: int,
     settings: qi_distance.QIDistanceEvaluationSettings,
 ) -> list[qi_distance.QIDistanceEvaluation]:
-    """Fit the selected QI target family to each surface of the spectrum.
+    """Fit the Dudt QI target to each surface of the spectrum.
 
     Args:
         spectrum: The Boozer spectrum, with its iota on each surface.

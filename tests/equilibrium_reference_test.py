@@ -123,7 +123,6 @@ def test_metrics_skip_boozer_when_qi_is_not_requested(
     metrics = forward_model.metrics_from_equilibrium(wout, settings)
     assert metrics.qi is None
     assert metrics.qi_dudt is None
-    assert metrics.qi_landreman is None
     assert metrics.qi_distance_evaluations is None
 
 
@@ -184,7 +183,6 @@ def test_reference_metrics(name: str) -> None:
     for key in (
         "mean_nemov_gamma_c",
         "qi_dudt",
-        "qi_landreman",
         "qi_distance_evaluations",
     ):
         assert actual_values.pop(key) is None
