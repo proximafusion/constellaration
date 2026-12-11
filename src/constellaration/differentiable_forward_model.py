@@ -1,7 +1,6 @@
 """JAX path from a fixed-resolution design PyTree to equilibrium metrics."""
 
-from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import jax.numpy as jnp
 from vmecpp import autodiff_wout
@@ -9,15 +8,25 @@ from vmecpp import autodiff_wout
 from constellaration import forward_model
 from constellaration.geometry import surface_utils
 from constellaration.mhd import ideal_mhd_parameters_utils, vmec_settings, vmec_utils
+from constellaration.omnigeneity import qi_distance
 
 if TYPE_CHECKING:
     from constellaration.problems import Design
 
 
+class DifferentiableForwardModel(Protocol):
+    def __call__(
+        self,
+        design: "Design",
+        qi_target_fields: list[qi_distance.DudtQIField] | None = None,
+    ) -> forward_model.ConstellarationMetrics:
+        ...
+
+
 def make_forward_model(
     reference: "Design",
     settings: forward_model.ConstellarationSettings,
-) -> Callable[["Design"], forward_model.ConstellarationMetrics]:
+) -> DifferentiableForwardModel:
     """Freeze VMEC resolution and quadrature; return a JIT/grad-ready callable.
 
     Use float64 and pass designs with the same mode layout, field periods and
@@ -25,7 +34,10 @@ def make_forward_model(
     undefined metrics are not converted to artificial penalties. Boundary
     coordinates are preserved throughout optimization. Use the problem's
     `evaluate` method for scores with the benchmark's orientation convention.
-    QI distance fits are reporting-only; this path supports the Goodman residual.
+    QI distance fits are reporting-only. This path supports the Goodman residual and
+    the distance to given QI target fields (`qi_target_fields`, one per Boozer
+    surface), differentiable in the design and the fields, for optimizing both
+    jointly; it needs `qi_distance_settings` for the residual grid.
     """
     boundary = reference.boundary
     resolution = settings.vmec_settings
@@ -78,19 +90,27 @@ def make_forward_model(
         forward_model._prepare_boozer_spectrum(
             template_wout, settings.boozer_preset_settings
         )
-        if settings.qi_settings is not None
+        if settings.qi_settings is not None or settings.qi_distance_settings is not None
         else None
     )
     gamma = forward_model._prepare_gamma_c(template_wout, settings)
 
-    def model(design: "Design") -> forward_model.ConstellarationMetrics:
+    def model(
+        design: "Design",
+        qi_target_fields: list[qi_distance.DudtQIField] | None = None,
+    ) -> forward_model.ConstellarationMetrics:
         boundary = jnp.stack((design.boundary.r_cos, design.boundary.z_sin))
         pressure, flux = ideal_mhd_parameters_utils.design_pressure_and_flux(design)
         wout = solve(boundary, pressure, flux)
         equilibrium = vmec_utils.VmecppWOut.model_construct(**{**static, **wout})
-        spectrum = None if qi_spectrum is None else qi_spectrum(equilibrium)
+        spectrum = (
+            qi_spectrum(equilibrium)
+            if qi_spectrum is not None
+            and (settings.qi_settings is not None or qi_target_fields is not None)
+            else None
+        )
         return forward_model._metrics_from_equilibrium(
-            equilibrium, settings, spectrum, gamma
+            equilibrium, settings, spectrum, gamma, qi_target_fields
         )
 
     return model

@@ -44,6 +44,7 @@ from jaxtyping import Float, Int
 from vmecpp import _pydantic_numpy as pydantic_numpy
 
 from constellaration.omnigeneity import _qi_maps
+from constellaration.utils import pytree
 
 _MAXIMUM_RELATIVE_AMPLITUDE = np.nextafter(1.0, 0.0)
 _LOG_TWO = float(np.log(2.0))
@@ -87,6 +88,14 @@ class DudtQIField(pydantic_numpy.BaseModelWithNumpy):
         ):
             raise ValueError("Dudt well fractions must be nonnegative and sum to one.")
         return fractions
+
+
+# The extrema, midpoint modes and well fractions are leaves, so that a joint
+# optimization can differentiate the distance to a target field in them.
+pytree.register_pydantic_data(
+    DudtQIField,
+    meta_fields=["n_field_periods", "maximum_at_half_period", "bounded_slope_margin"],
+)
 
 
 class BoozerSurfaceSpectrum(pydantic_numpy.BaseModelWithNumpy):
@@ -393,32 +402,88 @@ def qi_distance_residuals(
         ValueError: If the settings and the solved field disagree on whether the map
             is bounded by construction.
     """
-    bounded_margin = (
-        settings.mapping_jacobian_margin
-        if settings.jacobian_penalty == "by_construction"
-        else None
-    )
-    if solved_field.bounded_slope_margin != bounded_margin:
-        raise ValueError(
-            "The settings must match the solved field's map representation."
-        )
-    middle = 0.5 * (b_min + b_max)
-    relative_amplitude = 0.5 * (b_max - b_min) / middle
-    nfp = solved_field.n_field_periods
-    phased_spectrum = _with_maximum_plane(
-        bmnc_b, xn_b, nfp, solved_field.maximum_at_half_period
-    )
-    return _dudt_residuals(
+    return _field_residuals(
+        bmnc_b,
+        iota,
+        b_min,
+        b_max,
         jax.lax.stop_gradient(jnp.asarray(solved_field.midpoint_modes)),
-        relative_amplitude
-        * jax.lax.stop_gradient(jnp.asarray(solved_field.well_fractions)),
-        1.0 / middle,
-        phased_spectrum,
-        jnp.asarray(xm_b),
-        jnp.asarray(xn_b) / nfp,
-        iota / nfp,
-        settings,
-        n_alpha=_fit_n_alpha(settings, solved_field.midpoint_modes.shape[1], xm_b),
+        jax.lax.stop_gradient(jnp.asarray(solved_field.well_fractions)),
+        field=solved_field,
+        xm_b=xm_b,
+        xn_b=xn_b,
+        settings=settings,
+    )
+
+
+class QITargetFieldDistance(NamedTuple):
+    distance: Float[jax.Array, ""]
+    """`0.5 |r|^2` of the spectrum against the target field."""
+
+    mapping_jacobian: Float[jax.Array, "n_mapping_alpha n_mapping_eta"]
+    """The target map's Jacobian `d (n_fp phi_B) / d eta` at the nodes where the fit
+    constrains it; the target is QI only while it stays positive."""
+
+
+def target_field_distance(
+    bmnc_b: Float[jax.Array, " n_modes"],
+    iota: Float[jax.Array, ""] | float,
+    *,
+    field: DudtQIField,
+    xm_b: Int[np.ndarray, " n_modes"] | Int[jax.Array, " n_modes"],
+    xn_b: Int[np.ndarray, " n_modes"] | Int[jax.Array, " n_modes"],
+    settings: QIDistanceSettings,
+) -> QITargetFieldDistance:
+    """The distance of a surface's field strength to a given QI target field, without
+    a fit, differentiable in the spectrum, its iota and every parameter of the field,
+    so that an optimization can vary the field jointly with the boundary.
+
+    The target is a QI field only while `0 < b_min <= b_max`, its well fractions are
+    nonnegative and sum to one, and its map Jacobian is positive. The fit keeps the
+    Jacobian at or above `settings.mapping_jacobian_margin` at the returned nodes;
+    a joint optimization has to impose the same.
+
+    Args:
+        bmnc_b: The spectrum's coefficients.
+        iota: The surface's rotational transform.
+        field: The target field, including its extrema.
+        xm_b: The spectrum's poloidal mode numbers.
+        xn_b: The spectrum's toroidal mode numbers, including the field periods.
+        settings: The residual's grid and Jacobian treatment.
+
+    Returns:
+        The distance and the target map's Jacobian at the constrained nodes.
+
+    Raises:
+        ValueError: If the settings and the field disagree on whether the map is
+            bounded by construction.
+    """
+    midpoint = jnp.asarray(field.midpoint_modes)
+    residuals = _field_residuals(
+        bmnc_b,
+        iota,
+        field.b_min,
+        field.b_max,
+        midpoint,
+        jnp.asarray(field.well_fractions),
+        field=field,
+        xm_b=xm_b,
+        xn_b=xn_b,
+        settings=settings,
+    )
+    n_alpha_map, n_eta_map = _dudt_mapping_grid(settings, midpoint.shape)
+    bounded = settings.jacobian_penalty == "by_construction"
+    mapping = _qi_maps.dudt_map(
+        # The nodes of the fit's linear Jacobian constraints.
+        jnp.linspace(1.0, 0.0, 1 if midpoint.shape[0] == 1 else n_eta_map),
+        jnp.linspace(0.0, 2.0 * jnp.pi, n_alpha_map, endpoint=False),
+        midpoint,
+        1.0 - settings.mapping_jacobian_margin if bounded else None,
+    )
+    return QITargetFieldDistance(
+        distance=0.5
+        * (jnp.sum(residuals.mismatch**2) + jnp.sum(residuals.hinge**2)),
+        mapping_jacobian=mapping.jacobian,
     )
 
 
@@ -608,7 +673,9 @@ def boozer_field_strength(
 
 
 def _fit_n_alpha(
-    settings: QIDistanceSettings, n_map_modes: int, xm_b: Int[np.ndarray, " n_modes"]
+    settings: QIDistanceSettings,
+    n_map_modes: int,
+    xm_b: Int[np.ndarray, " n_modes"] | Int[jax.Array, " n_modes"],
 ) -> int:
     # A periodic endpoint is repeated and the Nyquist sine vanishes on the grid.
     n_alpha = max(settings.n_alpha, 2 * n_map_modes + 2)
@@ -648,6 +715,44 @@ def _orientation_residual(
         # keeps the square-root derivative finite when softplus underflows.
         hinge = jnp.sqrt(2.0 * _LOG_TWO * hinge + jnp.finfo(hinge.dtype).tiny)
     return _hinge_scale(settings, n_mapping_alpha, n_mapping_eta) * hinge
+
+
+def _field_residuals(
+    bmnc_b: Float[jax.Array, " n_modes"],
+    iota: Float[jax.Array, ""] | float,
+    b_min: Float[jax.Array, ""] | float,
+    b_max: Float[jax.Array, ""] | float,
+    midpoint_modes: Float[jax.Array, "n_eta_modes n_alpha_modes"],
+    well_fractions: Float[jax.Array, " n_well_modes"],
+    *,
+    field: DudtQIField,
+    xm_b: Int[np.ndarray, " n_modes"] | Int[jax.Array, " n_modes"],
+    xn_b: Int[np.ndarray, " n_modes"] | Int[jax.Array, " n_modes"],
+    settings: QIDistanceSettings,
+) -> QIDistanceResiduals:
+    """The residuals of the spectrum against `field`'s plane and map representation
+    with the given extrema and shape, which the callers either hold or vary."""
+    bounded_margin = (
+        settings.mapping_jacobian_margin
+        if settings.jacobian_penalty == "by_construction"
+        else None
+    )
+    if field.bounded_slope_margin != bounded_margin:
+        raise ValueError("The settings must match the field's map representation.")
+    middle = 0.5 * (b_min + b_max)
+    relative_amplitude = 0.5 * (b_max - b_min) / middle
+    nfp = field.n_field_periods
+    return _dudt_residuals(
+        midpoint_modes,
+        relative_amplitude * well_fractions,
+        1.0 / middle,
+        _with_maximum_plane(bmnc_b, xn_b, nfp, field.maximum_at_half_period),
+        jnp.asarray(xm_b),
+        jnp.asarray(xn_b) / nfp,
+        iota / nfp,
+        settings,
+        n_alpha=_fit_n_alpha(settings, midpoint_modes.shape[1], xm_b),
+    )
 
 
 def _dudt_residuals(
@@ -899,7 +1004,7 @@ def _numpy_call(shape: Float[np.ndarray, " n_shape"], *, function) -> np.ndarray
 
 def _with_maximum_plane(
     bmnc_b: Float[jax.Array, " n_modes"],
-    xn_b: Int[np.ndarray, " n_modes"],
+    xn_b: Int[np.ndarray, " n_modes"] | Int[jax.Array, " n_modes"],
     n_field_periods: int,
     maximum_at_half_period: bool,
 ) -> Float[jax.Array, " n_modes"]:
@@ -909,7 +1014,8 @@ def _with_maximum_plane(
     share the compiled solve."""
     if not maximum_at_half_period:
         return bmnc_b
-    return bmnc_b * (-1.0) ** (np.asarray(xn_b) // n_field_periods)
+    odd = (jnp.asarray(xn_b) // n_field_periods) % 2 == 1
+    return jnp.where(odd, -bmnc_b, bmnc_b)
 
 
 def _trapezoid_weights(n_points: int) -> jax.Array:

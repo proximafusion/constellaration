@@ -69,7 +69,12 @@ class ConstellarationMetrics(pydantic.BaseModel):
 
     qi: float | None = None
     qi_dudt: float | None = None
-    """The Dudt QI distance, summed over the Boozer surfaces as `qi` is."""
+    """The Dudt QI distance, summed over the Boozer surfaces as `qi` is: to the fitted
+    targets, or to the given target fields."""
+    qi_target_mapping_jacobian: tuple[float, ...] | None = None
+    """The given target fields' map Jacobians at the nodes the fit constrains, surface
+    by surface. A target is QI only while these stay positive; the fit keeps them at
+    or above `QIDistanceSettings.mapping_jacobian_margin`."""
     qi_distance_evaluations: list[qi_distance.QIDistanceEvaluation] | None = None
     """The QI distance fit on each Boozer surface: the minimizing target field, its
     convergence diagnostics and every seed run. Set whenever the QI distance is
@@ -83,17 +88,21 @@ class ConstellarationMetrics(pydantic.BaseModel):
     def to_reporting_metrics(self) -> "ConstellarationMetrics":
         """Materialize concrete JAX values and validate the reporting model."""
         values = dict(self)
-        profile = values.pop("normalized_mercier_profile")
         evaluations = values.pop("qi_distance_evaluations")
+        profiles = {
+            name: values.pop(name)
+            for name in ("normalized_mercier_profile", "qi_target_mapping_jacobian")
+        }
         return ConstellarationMetrics.model_validate(
             dict(
                 {
                     name: None if value is None else float(value)
                     for name, value in values.items()
                 },
-                normalized_mercier_profile=None
-                if profile is None
-                else np.asarray(profile).tolist(),
+                **{
+                    name: None if value is None else np.asarray(value).tolist()
+                    for name, value in profiles.items()
+                },
                 qi_distance_evaluations=evaluations,
             )
         )
@@ -117,7 +126,8 @@ class ConstellarationSettings(pydantic.BaseModel):
     """Enable the Goodman QI residual. Requires a Boozer preset."""
 
     qi_distance_settings: qi_distance.QIDistanceEvaluationSettings | None = None
-    """Enable the SciPy QI distance fit for reporting. Requires a Boozer preset."""
+    """Enable the SciPy QI distance fit for reporting. Requires a Boozer preset. Its
+    `solve` settings also set the residual of given target fields."""
 
     gamma_c_settings: gamma_c.GammaCSettings | None = None
     turbulent_settings: (
@@ -153,6 +163,7 @@ def forward_model(
     boundary: surface_rz_fourier.SurfaceRZFourier,
     ideal_mhd_parameters: ideal_mhd_parameters_module.IdealMHDParameters | None = None,
     settings: ConstellarationSettings | None = None,
+    qi_target_fields: list[qi_distance.DudtQIField] | None = None,
 ) -> ConstellarationMetrics:
     """Solve in the supplied boundary coordinates and return the metrics.
 
@@ -169,6 +180,8 @@ def forward_model(
             vacuum are used.
         settings: the settings for the forward model; if None, default settings are
             used.
+        qi_target_fields: QI target fields, one per Boozer surface, to measure
+            `qi_dudt` against instead of fitting them; see `metrics_from_equilibrium`.
 
     Returns:
         The computed metrics for the boundary.
@@ -191,14 +204,32 @@ def forward_model(
         vmec_settings=vmec_settings,
     )
 
-    return metrics_from_equilibrium(equilibrium, settings)
+    return metrics_from_equilibrium(equilibrium, settings, qi_target_fields)
 
 
 def metrics_from_equilibrium(
     equilibrium: vmec_utils.VmecppWOut,
     settings: ConstellarationSettings,
+    qi_target_fields: list[qi_distance.DudtQIField] | None = None,
 ) -> ConstellarationMetrics:
-    """Evaluate metrics and any requested QI fits for a solved equilibrium."""
+    """Evaluate metrics and any requested QI fits for a solved equilibrium.
+
+    Args:
+        equilibrium: The solved equilibrium.
+        settings: The metrics to evaluate.
+        qi_target_fields: QI target fields, one per Boozer surface. When given,
+            `qi_dudt` is the distance to these fields instead of to fitted ones,
+            `qi_target_mapping_jacobian` reports their map Jacobians, and the SciPy
+            fit is skipped. For optimizing the targets jointly with the boundary;
+            the differentiable model takes them too.
+
+    Returns:
+        The metrics.
+
+    Raises:
+        ValueError: If target fields are given without `qi_distance_settings` and a
+            Boozer preset, or not one per Boozer surface.
+    """
     spectrum = None
     distance_settings = settings.qi_distance_settings
     if settings.qi_settings is not None or distance_settings is not None:
@@ -209,9 +240,13 @@ def metrics_from_equilibrium(
             spectrum = transform(equilibrium)
 
     metrics = _metrics_from_equilibrium(
-        equilibrium, settings, spectrum, _prepare_gamma_c(equilibrium, settings)
+        equilibrium,
+        settings,
+        spectrum,
+        _prepare_gamma_c(equilibrium, settings),
+        qi_target_fields,
     ).to_reporting_metrics()
-    if spectrum is None or distance_settings is None:
+    if spectrum is None or distance_settings is None or qi_target_fields is not None:
         return metrics
 
     evaluations = qi_distance_evaluations(spectrum, equilibrium.nfp, distance_settings)
@@ -258,6 +293,7 @@ def _metrics_from_equilibrium(
     settings: ConstellarationSettings,
     spectrum: boozer_module.BoozerSpectrum | None,
     gamma: Callable[[vmec_utils.VmecppWOut], jax.Array] | None,
+    qi_target_fields: list[qi_distance.DudtQIField] | None = None,
 ) -> ConstellarationMetrics:
     """Shared metric evaluation for concrete and traced VMEC outputs."""
     (
@@ -299,6 +335,30 @@ def _metrics_from_equilibrium(
             equilibrium.bmnc[1, 1] if equilibrium.ntor else 0.0,
         )
 
+    target_distance = target_jacobian = None
+    if qi_target_fields is not None:
+        if spectrum is None or settings.qi_distance_settings is None:
+            raise ValueError(
+                "QI target fields need qi_distance_settings and a Boozer preset."
+            )
+        if len(qi_target_fields) != spectrum.bmnc_b.shape[1]:
+            raise ValueError("Pass one QI target field per Boozer surface.")
+        distances = [
+            qi_distance.target_field_distance(
+                spectrum.bmnc_b[:, surface],
+                spectrum.iota[surface],
+                field=field,
+                xm_b=spectrum.xm_b,
+                xn_b=spectrum.xn_b,
+                settings=settings.qi_distance_settings.solve,
+            )
+            for surface, field in enumerate(qi_target_fields)
+        ]
+        target_distance = sum(d.distance for d in distances)
+        target_jacobian = jnp.concatenate(
+            [d.mapping_jacobian.ravel() for d in distances]
+        )
+
     flux_compression = None
     if settings.turbulent_settings is not None:
         flux_compression = (
@@ -328,6 +388,8 @@ def _metrics_from_equilibrium(
         edge_magnetic_mirror_ratio=mirror[-1],
         minimum_normalized_magnetic_gradient_scale_length=edge_gradient_length,
         qi=goodman_qi,
+        qi_dudt=target_distance,
+        qi_target_mapping_jacobian=target_jacobian,
         mean_nemov_gamma_c=None if gamma is None else jnp.mean(gamma(equilibrium)),
         flux_compression_in_regions_of_bad_curvature=flux_compression,
     )

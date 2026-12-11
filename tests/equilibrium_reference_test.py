@@ -160,6 +160,37 @@ def test_metrics_report_the_qi_distance_without_goodman_qi() -> None:
         assert actual.seed_runs == expected.seed_runs
 
 
+@vmecpp.enable_x64(True)
+def test_metrics_measure_the_qi_distance_to_given_target_fields() -> None:
+    _, _, settings = reference_inputs("boundary_1")
+    settings.qi_settings = None
+    settings.qi_distance_settings = qi_distance.QIDistanceEvaluationSettings()
+    wout = vmec_utils.vmecppwout_from_wout(
+        vmec_utils.VmecppWOut.from_wout_file(REFERENCES / "boundary_1" / "wout.nc")
+    )
+    fitted = forward_model.metrics_from_equilibrium(wout, settings)
+    assert fitted.qi_dudt is not None
+    assert fitted.qi_distance_evaluations is not None
+    fields = [
+        evaluation.solution.field for evaluation in fitted.qi_distance_evaluations
+    ]
+
+    metrics = forward_model.metrics_from_equilibrium(
+        wout, settings, qi_target_fields=fields
+    )
+    assert metrics.qi_distance_evaluations is None
+    assert metrics.qi_dudt == pytest.approx(fitted.qi_dudt, rel=1e-10)
+    jacobian = metrics.qi_target_mapping_jacobian
+    assert jacobian is not None
+    assert min(jacobian) >= (
+        settings.qi_distance_settings.solve.mapping_jacobian_margin - 1e-9
+    )
+    with pytest.raises(ValueError, match="one QI target field per Boozer surface"):
+        forward_model.metrics_from_equilibrium(
+            wout, settings, qi_target_fields=fields * 2
+        )
+
+
 @pytest.mark.parametrize("name", NAMES)
 @vmecpp.enable_x64(True)
 def test_reference_metrics(name: str) -> None:
@@ -184,6 +215,7 @@ def test_reference_metrics(name: str) -> None:
         "mean_nemov_gamma_c",
         "qi_dudt",
         "qi_distance_evaluations",
+        "qi_target_mapping_jacobian",
     ):
         assert actual_values.pop(key) is None
         assert expected_values.pop(key) is None

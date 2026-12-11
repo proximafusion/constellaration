@@ -361,3 +361,113 @@ def test_dudt_envelope_gradient_with_active_midpoint_bounds(
     np.testing.assert_allclose(
         jax.grad(envelope)(spectrum.iota), finite_difference, rtol=4e-4, atol=3e-8
     )
+
+
+def test_target_field_distance_reproduces_the_fit_at_its_solution(
+    generic_spectrum: qi_distance.BoozerSurfaceSpectrum,
+) -> None:
+    settings = qi_distance.QIDistanceSettings(
+        n_alpha=10, n_eta=12, jacobian_penalty="constraint"
+    )
+    initial = qi_distance.DudtQIField(
+        n_field_periods=_N_FIELD_PERIODS,
+        midpoint_modes=np.zeros((2, 3)),
+        well_fractions=np.array([0.2, 0.5, 0.3]),
+        b_min=0.85,
+        b_max=1.15,
+    )
+    spectrum = generic_spectrum
+    solution = qi_distance.solve_qi_field(
+        initial, spectrum, settings, solve_extrema=True
+    )
+    assert solution.converged
+    bmnc_b = jnp.asarray(spectrum.bmnc_b)
+
+    def target(bmnc_b: jax.Array) -> qi_distance.QITargetFieldDistance:
+        return qi_distance.target_field_distance(
+            bmnc_b,
+            spectrum.iota,
+            field=solution.field,
+            xm_b=spectrum.xm_b,
+            xn_b=spectrum.xn_b,
+            settings=settings,
+        )
+
+    def envelope(bmnc_b: jax.Array) -> jax.Array:
+        field = solution.field
+        return qi_distance.qi_distance(
+            bmnc_b,
+            spectrum.iota,
+            field.b_min,
+            field.b_max,
+            solved_field=field,
+            xm_b=spectrum.xm_b,
+            xn_b=spectrum.xn_b,
+            settings=settings,
+        )
+
+    # The solution stores the well as normalized fractions and the extrema, which
+    # rebuild the solved increments only up to rounding.
+    np.testing.assert_allclose(target(bmnc_b).distance, solution.distance, rtol=1e-12)
+    assert float(target(bmnc_b).mapping_jacobian.min()) >= (
+        settings.mapping_jacobian_margin - 1e-9
+    )
+    # Holding the field, the distance is the envelope's function of the spectrum.
+    np.testing.assert_allclose(
+        jax.grad(lambda b: target(b).distance)(bmnc_b),
+        jax.grad(envelope)(bmnc_b),
+        rtol=0.0,
+        atol=8 * _MACHINE_PRECISION,
+    )
+
+
+@pytest.mark.parametrize("maximum_at_half_period", [False, True])
+def test_target_field_distance_is_differentiable_in_the_field(
+    generic_spectrum: qi_distance.BoozerSurfaceSpectrum, maximum_at_half_period: bool
+) -> None:
+    settings = qi_distance.QIDistanceSettings(n_alpha=10, n_eta=12)
+    field = qi_distance.DudtQIField(
+        n_field_periods=_N_FIELD_PERIODS,
+        midpoint_modes=np.array([[0.11, -0.04, 0.02], [-0.03, 0.05, 0.01]]),
+        well_fractions=np.array([0.2, 0.5, 0.3]),
+        b_min=0.83,
+        b_max=1.17,
+        maximum_at_half_period=maximum_at_half_period,
+    )
+    spectrum = generic_spectrum
+
+    @jax.jit
+    def distance(field: qi_distance.DudtQIField) -> jax.Array:
+        return qi_distance.target_field_distance(
+            jnp.asarray(spectrum.bmnc_b),
+            spectrum.iota,
+            field=field,
+            xm_b=spectrum.xm_b,
+            xn_b=spectrum.xn_b,
+            settings=settings,
+        ).distance
+
+    gradient = jax.grad(distance)(field)
+    step = 1e-6
+    for name, index in (
+        ("b_min", ()),
+        ("b_max", ()),
+        ("midpoint_modes", (1, 0)),
+        ("midpoint_modes", (0, 2)),
+        ("well_fractions", (1,)),
+    ):
+        value = np.asarray(getattr(field, name), dtype=float)
+        shifted = []
+        for sign in (1.0, -1.0):
+            perturbed = value.copy()
+            perturbed[index] += sign * step
+            shifted.append(
+                float(distance(field.model_copy(update={name: perturbed[()]})))
+            )
+        finite_difference = (shifted[0] - shifted[1]) / (2 * step)
+        np.testing.assert_allclose(
+            np.asarray(getattr(gradient, name))[index],
+            finite_difference,
+            rtol=1e-6,
+            atol=1e-10,
+        )

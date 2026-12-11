@@ -330,8 +330,8 @@ def test_evaluator_flux_compression_is_invariant_to_half_period_shift(
     results = []
     evaluate = forward_model.metrics_from_equilibrium
 
-    def record_metrics(equilibrium, settings):
-        metrics = evaluate(equilibrium, settings)
+    def record_metrics(equilibrium, settings, qi_target_fields=None):
+        metrics = evaluate(equilibrium, settings, qi_target_fields)
         results.append((metrics, equilibrium))
         return metrics
 
