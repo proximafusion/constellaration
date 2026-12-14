@@ -185,8 +185,10 @@ def test_lost_claim_drops_finish(hub, hub_state):
     path = _add(hub, 0, PENDING)
     status = worker.new_status()
     evaluate = partial(_requeuing_evaluate, hub, path)
-    outcome = _run_once(hub, _new_calls(), evaluate=evaluate, status=status)
+    calls = _new_calls()
+    outcome = _run_once(hub, calls, evaluate=evaluate, status=status)
     assert outcome == worker.LOST
+    assert calls["written"] == []  # no result published for a lost claim
     assert status["last_outcome"] == worker.LOST
     assert hub_state["files"][path]["status"] == QUEUED
 

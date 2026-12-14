@@ -122,3 +122,18 @@ def test_load_results_downloads_only_when_the_dataset_changes(monkeypatch):
     now["t"] = 200.0
     assert list(load()["user"]) == ["b"]
     assert loads == ["a", "b"]
+
+
+def test_load_results_keeps_the_latest_evaluation_per_submission(monkeypatch):
+    rows = pd.DataFrame(
+        {
+            "submission_filename": ["a.json", "a.json", "b.json"],
+            "evaluation": [1, 0, 0],
+            "result_filename": ["a_eval1.json", "a_eval0.json", "b_eval0.json"],
+        }
+    )
+    monkeypatch.setattr(
+        utils, "load_dataset", lambda *_a, **_k: datasets.Dataset.from_pandas(rows)
+    )
+    frame = utils.load_results(cache={}, head=lambda: None)
+    assert sorted(frame["result_filename"]) == ["a_eval1.json", "b_eval0.json"]
