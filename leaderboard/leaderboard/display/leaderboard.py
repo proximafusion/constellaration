@@ -6,6 +6,7 @@ CSV download. Built entirely from stock gradio components.
 """
 
 import hashlib
+import inspect
 import os
 import re
 import shutil
@@ -170,6 +171,26 @@ def write_csv(df: pd.DataFrame, name: str, root: Path = CSV_DIR) -> str:
     return str(path)
 
 
+def named_filters(view: Callable, filter_columns: list[ColumnFilter]) -> Callable:
+    """`view` with one parameter per filter, named after its column.
+
+    Gradio names API parameters from the signature; `*filter_values` alone
+    would publish them as `param_2`, `param_3`, ...
+    """
+
+    def named(*args):
+        return view(*args)
+
+    keyword = inspect.Parameter.POSITIONAL_OR_KEYWORD
+    names = ["columns", "search"] + [
+        re.sub(r"\W+", "_", flt.column).strip("_") for flt in filter_columns
+    ]
+    named.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+        [inspect.Parameter(name, keyword) for name in names]
+    )
+    return named
+
+
 def Leaderboard(
     value: pd.DataFrame,
     datatype=None,
@@ -324,7 +345,7 @@ def Leaderboard(
     inputs = [column_picker, search_box or gr.State("")] + filter_boxes
     gr.on(
         [control.change for control in controls],
-        view,
+        named_filters(view, filter_columns),
         inputs=inputs,
         outputs=[table, download],
         api_name=api_name,
