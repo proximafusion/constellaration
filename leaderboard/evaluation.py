@@ -1,12 +1,16 @@
 """Parse, check and score submissions. Every submission is a Design."""
 
 import json
+import logging
+import time
 from pathlib import Path
 
 import pydantic
 from about import FINITE_BETA_PROBLEMS, MULTI_DESIGN_PROBLEMS, PROBLEM_TYPES
 
 from constellaration import problems
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_design(value) -> problems.Design:
@@ -53,7 +57,8 @@ def evaluate_problem(
     designs = check_submission(problem_type, record["design_json"])
     design = designs[0]
 
-    print("Starting evaluation.")
+    logger.info("Evaluating %s (%d designs)", problem_type, len(designs))
+    started = time.monotonic()
     match problem_type:
         case "geometrical":
             result = problems.GeometricalProblem().evaluate(design.boundary)
@@ -69,5 +74,5 @@ def evaluate_problem(
             result = problems.SimpleToBuildFiniteBetaQIStellarator().evaluate(design)
         case _:
             raise ValueError(f"Unknown problem type: {problem_type}")
-    print("Finished evaluation.")
+    logger.info("Evaluated %s in %.1fs", problem_type, time.monotonic() - started)
     return result
