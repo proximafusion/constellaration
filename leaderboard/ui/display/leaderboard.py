@@ -328,7 +328,6 @@ def Leaderboard(
         datatype=[type_of[c] for c in default_keep],
         interactive=interactive,
         wrap=True,
-        show_row_numbers=True,
         label=label,
         show_label=False,
         elem_id="leaderboard-table",
