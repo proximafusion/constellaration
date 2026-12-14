@@ -10,7 +10,7 @@ import about
 import pandas as pd
 import pydantic
 from about import requests_repo, results_repo
-from datasets import load_dataset
+from datasets import Features, Value, load_dataset
 from datasets.data_files import EmptyDatasetError
 from datasets.exceptions import DatasetNotFoundError
 from huggingface_hub import hf_hub_download
@@ -43,12 +43,41 @@ def results_head() -> str | None:
         return None
 
 
+RESULT_FEATURES = Features(
+    {
+        "submission_filename": Value("string"),
+        "submission_time": Value("string"),
+        "problem_type": Value("string"),
+        "user": Value("string"),
+        "constellaration_version": Value("string"),
+        "design_json": Value("string"),
+        "evaluation": Value("int64"),
+        "resubmitted_from": Value("string"),
+        "objective": Value("float64"),
+        "minimize_objective": Value("bool"),
+        "feasibility": Value("float64"),
+        "score": Value("float64"),
+        "evaluator_version": Value("string"),
+        "result_filename": Value("string"),
+        "objectives": Value("string"),
+        "feasibilities": Value("string"),
+        "mirrored_from_repo": Value("string"),
+        "mirrored_from_revision": Value("string"),
+        "mirrored_from_filename": Value("string"),
+    }
+)
+
+
 def _download_results(sha: str | None) -> pd.DataFrame:
     try:
         # Explicit data_files: otherwise `datasets` infers splits from path names,
         # and a `.dev` version directory makes every result a validation row.
         ds = load_dataset(
-            results_repo, data_files="**/*.json", split="train", revision=sha
+            results_repo,
+            data_files="**/*.json",
+            split="train",
+            revision=sha,
+            features=RESULT_FEATURES,
         )
     except EmptyDatasetError:
         # The dataset exists but holds no results yet.
