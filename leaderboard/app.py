@@ -30,6 +30,7 @@ from queue_views import (
 )
 from submit import submit_boundary
 from utils import load_results
+from version import CONSTELLARATION_VERSION
 from worker import WORKER_ID, new_status, run_forever
 
 from leaderboard.display.formatting import make_results_link, make_user_link
@@ -147,6 +148,7 @@ LEADERBOARD_COLUMNS = [
     "problem type",
     "user",
     "score",
+    "version",
     "full results",
 ]
 
@@ -166,6 +168,10 @@ def get_leaderboard() -> pd.DataFrame:
         .apply(lambda x: make_results_link(results_repo, x))
         .astype(str)
     )
+    # The constellaration version the evaluator scored with.
+    if "evaluator_version" not in full_df.columns:
+        full_df["evaluator_version"] = None
+    full_df["version"] = full_df["evaluator_version"].fillna("unknown").astype(str)
 
     full_df = full_df.rename(
         columns={"submission_time": "submission time", "problem_type": "problem type"},
@@ -197,13 +203,16 @@ def gradio_interface() -> gr.Blocks:
                 Leaderboard(
                     value=get_leaderboard(),
                     frame_fn=get_leaderboard,
-                    datatype=["date", "str", "html", "number", "html"],
+                    datatype=["date", "str", "html", "number", "str", "html"],
                     select_columns=SelectColumns(
                         default_selection=LEADERBOARD_COLUMNS,
                         cant_deselect=["user", "score"],
                     ),
                     search_columns=["submission time", "user", "score"],
-                    filter_columns=[ColumnFilter("problem type")],
+                    filter_columns=[
+                        ColumnFilter("problem type"),
+                        ColumnFilter("version", default=[CONSTELLARATION_VERSION]),
+                    ],
                     highlight_columns=["score"],
                     highlight_group_by="problem type",
                     label="Leaderboard",
