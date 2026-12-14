@@ -9,6 +9,7 @@ import gradio as gr
 import gradio.oauth
 import pandas as pd
 import pytest
+import utils
 from datasets.data_files import EmptyDatasetError
 from datasets.exceptions import DatasetNotFoundError
 from queue_store import FINISHED, PENDING, QUEUED
@@ -69,7 +70,7 @@ def fake_results(monkeypatch):
     def load_dataset(*_args, **_kwargs):
         return datasets.Dataset.from_pandas(pd.DataFrame(rows))
 
-    monkeypatch.setattr(app, "load_dataset", load_dataset)
+    monkeypatch.setattr(utils, "load_dataset", load_dataset)
     return rows
 
 
@@ -118,7 +119,7 @@ def _leaderboard_view(demo):
 def test_refresh_keeps_filters(fake_results):
     demo = app.gradio_interface()
     view = _leaderboard_view(demo)
-    columns = ["submission time", "problem type", "user", "score", "full results"]
+    columns = app.LEADERBOARD_COLUMNS
     fake_results.append(
         {
             "submission_time": "2025-06-04 10:00:00",
@@ -137,7 +138,7 @@ def test_refresh_keeps_filters(fake_results):
 def test_interface_builds_with_no_rows(monkeypatch):
     columns = ["submission_time", "problem_type", "user", "score", "result_filename"]
     empty = datasets.Dataset.from_pandas(pd.DataFrame(columns=pd.Index(columns)))
-    monkeypatch.setattr(app, "load_dataset", lambda *_a, **_k: empty)
+    monkeypatch.setattr(utils, "load_dataset", lambda *_a, **_k: empty)
     app.gradio_interface()
 
 
@@ -153,7 +154,7 @@ def missing_results(monkeypatch):
     def missing(*_a, **_k):
         raise DatasetNotFoundError("no such dataset")
 
-    monkeypatch.setattr(app, "load_dataset", missing)
+    monkeypatch.setattr(utils, "load_dataset", missing)
 
 
 @pytest.mark.usefixtures("missing_results")
@@ -180,7 +181,7 @@ def test_empty_results_dataset_is_an_empty_board_without_warning(monkeypatch, ca
     def empty(*_a, **_k):
         raise EmptyDatasetError("no data files")
 
-    monkeypatch.setattr(app, "load_dataset", empty)
+    monkeypatch.setattr(utils, "load_dataset", empty)
     with caplog.at_level("WARNING"):
         frame = app.get_leaderboard()
     assert frame.empty
@@ -318,6 +319,6 @@ def test_get_leaderboard_reads_results_under_dev_versions(tmp_path, monkeypatch)
     (folder / "2025-06-01T10-00-00_alice_eval0.json").write_text(
         pd.DataFrame([ROWS[0]]).to_json(orient="records", lines=True)
     )
-    monkeypatch.setattr(app, "results_repo", str(tmp_path))
+    monkeypatch.setattr(utils, "results_repo", str(tmp_path))
     frame = app.get_leaderboard()
     assert list(frame["user"].str.contains("alice")) == [True]

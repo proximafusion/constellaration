@@ -8,7 +8,7 @@ def test_explore_tab_builds_without_loading_data(monkeypatch):
     def fail(*_a, **_k):
         pytest.fail("the Explore tab loaded data while the app was built")
 
-    monkeypatch.setattr(boundary, "load_dataset", fail)
+    monkeypatch.setattr(boundary, "load_results", fail)
     with gr.Blocks():
         tab.explore_tab()
 

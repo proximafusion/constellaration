@@ -1,13 +1,95 @@
 import json
+import logging
 import pathlib
 import tempfile
+import threading
+import time
+from typing import Callable, NamedTuple, cast
 
 import about
+import pandas as pd
 import pydantic
 from about import requests_repo, results_repo
+from datasets import load_dataset
+from datasets.data_files import EmptyDatasetError
+from datasets.exceptions import DatasetNotFoundError
 from huggingface_hub import hf_hub_download
 from queue_store import result_path
 from version import CONSTELLARATION_VERSION
+
+logger = logging.getLogger(__name__)
+
+# How often to ask the Hub whether the results dataset has changed.
+RESULTS_HEAD_TTL = 30.0
+
+
+class CachedResults(NamedTuple):
+    checked: float
+    sha: str | None
+    frame: pd.DataFrame
+
+
+# The cached results frame, shared by every session: "results" -> CachedResults.
+RESULTS_CACHE: dict[str, CachedResults] = {}
+_RESULTS_LOCK = threading.Lock()
+
+
+def results_head() -> str | None:
+    """The results dataset's head sha, or None if the Hub can't tell us."""
+    try:
+        return about.API.repo_info(results_repo, repo_type="dataset").sha
+    except Exception:
+        logger.warning("Could not read the head of %s", results_repo, exc_info=True)
+        return None
+
+
+def _download_results(sha: str | None) -> pd.DataFrame:
+    try:
+        # Explicit data_files: otherwise `datasets` infers splits from path names,
+        # and a `.dev` version directory makes every result a validation row.
+        ds = load_dataset(
+            results_repo, data_files="**/*.json", split="train", revision=sha
+        )
+    except EmptyDatasetError:
+        # The dataset exists but holds no results yet.
+        return pd.DataFrame()
+    except (DatasetNotFoundError, FileNotFoundError):
+        logger.warning(
+            "Results dataset %s not found or not readable; check that HF_TOKEN "
+            "has read access to it. Showing an empty leaderboard.",
+            results_repo,
+        )
+        return pd.DataFrame()
+    # `to_pandas` keeps the columns of an empty dataset; `pd.DataFrame` doesn't.
+    return cast(pd.DataFrame, ds.to_pandas())
+
+
+def load_results(
+    cache: dict[str, CachedResults] = RESULTS_CACHE,
+    head: Callable[[], str | None] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> pd.DataFrame:
+    """Every result in the results dataset, one row per result file.
+
+    Downloads only when the dataset's head sha has changed, checking it at most
+    every RESULTS_HEAD_TTL seconds. If the head is unknown, downloads every
+    time. The frame is shared: copy it before changing it.
+    """
+    head = results_head if head is None else head
+    with _RESULTS_LOCK:
+        now = clock()
+        cached = cache.get("results")
+        if (
+            cached is not None and now - cached.checked < RESULTS_HEAD_TTL
+        ) and cached.sha is not None:
+            return cached.frame
+        sha = head()
+        if cached is not None and sha is not None and sha == cached.sha:
+            cache["results"] = cached._replace(checked=now)
+            return cached.frame
+        frame = _download_results(sha)
+        cache["results"] = CachedResults(now, sha, frame)
+        return frame
 
 
 def read_result_from_hub(filename):

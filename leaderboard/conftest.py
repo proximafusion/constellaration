@@ -89,3 +89,11 @@ def hub_state() -> dict:
 @pytest.fixture
 def hub(hub_state) -> Hub:
     return memory_hub(hub_state)
+
+
+@pytest.fixture(autouse=True)
+def no_results_head(monkeypatch):
+    """Tests never ask the Hub for the results dataset's head."""
+    import utils
+
+    monkeypatch.setattr(utils, "results_head", lambda: None)
