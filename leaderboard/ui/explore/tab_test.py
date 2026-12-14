@@ -1,7 +1,6 @@
 import gradio as gr
 import pytest
-
-from leaderboard.explore import boundary, tab
+from ui.explore import boundary, tab
 
 
 def test_explore_tab_builds_without_loading_data(monkeypatch):

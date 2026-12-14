@@ -29,14 +29,13 @@ from queue_views import (
     submission_queue_frame,
 )
 from submit import submit_design
+from ui.display.formatting import make_results_link, make_user_link
+from ui.display.leaderboard import ColumnFilter, Leaderboard, SelectColumns
+from ui.display.theme import CSS, THEME, header_html
+from ui.explore.tab import explore_tab
 from utils import backfill_rows, load_results
 from version import CONSTELLARATION_VERSION
 from worker import BACKFILL_ENABLED, WORKER_ID, new_status, run_forever
-
-from leaderboard.display.formatting import make_results_link, make_user_link
-from leaderboard.display.leaderboard import ColumnFilter, Leaderboard, SelectColumns
-from leaderboard.display.theme import CSS, THEME, header_html
-from leaderboard.explore.tab import explore_tab
 
 logger = logging.getLogger(__name__)
 

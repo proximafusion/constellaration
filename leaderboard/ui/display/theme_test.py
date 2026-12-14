@@ -1,4 +1,4 @@
-from leaderboard.display.theme import CSS, LOGO_SVG, PLOT_CLASS, THEME, header_html
+from ui.display.theme import CSS, LOGO_SVG, PLOT_CLASS, THEME, header_html
 
 
 def test_header_renders_links_and_logo_link():

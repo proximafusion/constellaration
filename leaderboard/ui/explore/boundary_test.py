@@ -3,8 +3,7 @@ import json
 import gradio as gr
 import pandas as pd
 import pytest
-
-from leaderboard.explore import boundary
+from ui.explore import boundary
 
 BOUNDARY = {
     "r_cos": [[0.0, 1.0, 0.1]],
