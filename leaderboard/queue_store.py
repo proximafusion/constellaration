@@ -44,7 +44,7 @@ REQUIRED_FIELDS = (
     "problem_type",
     "user",
     "constellaration_version",
-    "boundary_sha256",
+    "design_sha256",
     "status",
     "promoted_at",
     "started_at",
@@ -57,7 +57,7 @@ def new_record(
     problem_type: str,
     user: str,
     version: str,
-    boundary_json: str,
+    design_json: str,
     timestamp: str,
 ) -> dict:
     return {
@@ -68,8 +68,8 @@ def new_record(
         "problem_type": problem_type,
         "user": user,
         "constellaration_version": version,
-        "boundary_json": boundary_json,
-        "boundary_sha256": hashlib.sha256(boundary_json.encode("utf-8")).hexdigest(),
+        "design_json": design_json,
+        "design_sha256": hashlib.sha256(design_json.encode("utf-8")).hexdigest(),
         "status": QUEUED,
         "promoted_at": None,
         "started_at": None,
@@ -116,14 +116,14 @@ def find_duplicate(
     user: str,
     problem_type: str,
     version: str,
-    boundary_sha256: str,
+    design_sha256: str,
 ) -> str | None:
     for path, r in snapshot.items():
         if (
             r["user"] == user
             and r["problem_type"] == problem_type
             and r["constellaration_version"] == version
-            and r["boundary_sha256"] == boundary_sha256
+            and r["design_sha256"] == design_sha256
         ):
             return path
     return None

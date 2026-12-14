@@ -102,7 +102,7 @@ def echo_problems(monkeypatch):
 
 def _record(tmp_path, value) -> str:
     path = tmp_path / "submission.json"
-    path.write_text(json.dumps({"boundary_json": json.dumps(value)}))
+    path.write_text(json.dumps({"design_json": json.dumps(value)}))
     return str(path)
 
 

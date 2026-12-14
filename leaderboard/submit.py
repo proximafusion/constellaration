@@ -20,23 +20,23 @@ from queue_store import (
 from version import CONSTELLARATION_VERSION
 
 
-def _read_boundary(problem_type: str, boundary_file: BinaryIO) -> str:
-    file_path = boundary_file.name
+def _read_design(problem_type: str, design_file: BinaryIO) -> str:
+    file_path = design_file.name
     if not file_path:
         raise gr.Error("Uploaded file object does not have a valid file path.")
     # Reject a bad file here, before anything is written.
     try:
-        boundary_json = pathlib.Path(file_path).read_bytes().decode("utf-8")
-        check_submission(problem_type, boundary_json)
+        design_json = pathlib.Path(file_path).read_bytes().decode("utf-8")
+        check_submission(problem_type, design_json)
     except UnicodeDecodeError as e:
         raise gr.Error("The file is not UTF-8 text.") from e
     except ValueError as e:
         raise gr.Error(str(e)) from e
-    return boundary_json
+    return design_json
 
 
 class DuplicateSubmission(Exception):
-    """The user already submitted this boundary for this problem and version."""
+    """The user already submitted this design for this problem and version."""
 
 
 def place_submission(
@@ -44,19 +44,19 @@ def place_submission(
     problem_type: str,
     user: str,
     version: str,
-    boundary_json: str,
+    design_json: str,
 ) -> tuple[dict[str, dict], int | None]:
     """The record to add for this submission, and its queue position.
 
     The position is None when the record goes straight to the evaluation queue.
-    Raises DuplicateSubmission if the snapshot already holds this boundary.
+    Raises DuplicateSubmission if the snapshot already holds this design.
     """
-    record = new_record(problem_type, user, version, boundary_json, now_iso())
-    if find_duplicate(snapshot, user, problem_type, version, record["boundary_sha256"]):
+    record = new_record(problem_type, user, version, design_json, now_iso())
+    if find_duplicate(snapshot, user, problem_type, version, record["design_sha256"]):
         raise DuplicateSubmission
     # The timestamp names the file; never overwrite another submission.
     while record["submission_filename"] in snapshot:
-        record = new_record(problem_type, user, version, boundary_json, now_iso())
+        record = new_record(problem_type, user, version, design_json, now_iso())
     path = record["submission_filename"]
     has_queued = any(
         r["user"] == user
@@ -73,22 +73,22 @@ def place_submission(
     return {path: record}, queue_position({**snapshot, path: record}, path)
 
 
-def submit_boundary(
+def submit_design(
     problem_type: str,
-    boundary_file: BinaryIO,
+    design_file: BinaryIO,
     profile: gr.OAuthProfile | None,
     hub: Hub | None = None,
 ) -> str:
     if profile is None:
         raise gr.Error("Log in to submit.")
     user = profile.username
-    boundary_json = _read_boundary(problem_type, boundary_file)
+    design_json = _read_design(problem_type, design_file)
     decide = functools.partial(
         place_submission,
         problem_type=problem_type,
         user=user,
         version=CONSTELLARATION_VERSION,
-        boundary_json=boundary_json,
+        design_json=design_json,
     )
     try:
         position = guarded_commit(
@@ -100,7 +100,7 @@ def submit_boundary(
         raise gr.Error("The queue is busy; please try again.") from e
     except DuplicateSubmission as e:
         raise gr.Error(
-            f"You already submitted this boundary for {problem_type} "
+            f"You already submitted this design for {problem_type} "
             "on this leaderboard version."
         ) from e
     if position is None:

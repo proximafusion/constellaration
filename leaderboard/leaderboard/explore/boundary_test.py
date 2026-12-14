@@ -18,7 +18,7 @@ def _result_file(tmp_path, problem_type, design=None):
     path = tmp_path / "x_results.json"
     design = design if design is not None else {"boundary": BOUNDARY}
     path.write_text(
-        json.dumps({"problem_type": problem_type, "boundary_json": json.dumps(design)}),
+        json.dumps({"problem_type": problem_type, "design_json": json.dumps(design)}),
     )
     return str(path)
 

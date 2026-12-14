@@ -302,14 +302,14 @@ def raises_gr_error(*_args):
 
 
 def test_submit_clears_snapshot_cache(monkeypatch):
-    monkeypatch.setattr(app, "submit_boundary", returns_queued)
+    monkeypatch.setattr(app, "submit_design", returns_queued)
     cache = {"snapshot": (0.0, {})}
     app.submit("geometrical", None, None, cache)
     assert cache == {}
 
 
 def test_failed_submit_keeps_snapshot_cache(monkeypatch):
-    monkeypatch.setattr(app, "submit_boundary", raises_gr_error)
+    monkeypatch.setattr(app, "submit_design", raises_gr_error)
     cache = {"snapshot": (0.0, {})}
     with pytest.raises(gr.Error):
         app.submit("geometrical", None, None, cache)

@@ -51,7 +51,7 @@ def _records(hub_state, **match):
 
 
 def _submit(hub, tmp_path, i: int, problem: str = "geometrical") -> str:
-    return submit.submit_boundary(problem, _upload_n(tmp_path, i), PROFILE, hub)
+    return submit.submit_design(problem, _upload_n(tmp_path, i), PROFILE, hub)
 
 
 def _busy(*_args, **_kwargs):
@@ -69,17 +69,15 @@ def _busy(*_args, **_kwargs):
 )
 def test_bad_file_rejected_before_upload(tmp_path, hub, hub_state, content, error):
     with pytest.raises(gr.Error, match=error):
-        submit.submit_boundary("geometrical", _upload(tmp_path, content), PROFILE, hub)
+        submit.submit_design("geometrical", _upload(tmp_path, content), PROFILE, hub)
     assert hub_state["files"] == {}
 
 
 def test_valid_design_stored_as_record(tmp_path, hub, hub_state):
     text = json.dumps(VACUUM)
-    submit.submit_boundary(
-        "geometrical", _upload(tmp_path, text.encode()), PROFILE, hub
-    )
+    submit.submit_design("geometrical", _upload(tmp_path, text.encode()), PROFILE, hub)
     (record,) = hub_state["files"].values()
-    assert record["boundary_json"] == text
+    assert record["design_json"] == text
     assert record["problem_type"] == "geometrical"
     assert record["user"] == "alice"
 
@@ -88,7 +86,7 @@ def test_valid_design_stored_as_record(tmp_path, hub, hub_state):
 def test_submission_time_is_naive_utc_without_deprecated_utcnow(
     tmp_path, hub, hub_state
 ):
-    submit.submit_boundary(
+    submit.submit_design(
         "geometrical", _upload(tmp_path, json.dumps(VACUUM).encode()), PROFILE, hub
     )
     (record,) = hub_state["files"].values()
@@ -101,7 +99,7 @@ def test_submission_time_is_naive_utc_without_deprecated_utcnow(
 
 def test_not_logged_in_rejected(tmp_path, hub, hub_state):
     with pytest.raises(gr.Error, match="Log in to submit."):
-        submit.submit_boundary(
+        submit.submit_design(
             "geometrical", _upload(tmp_path, json.dumps(VACUUM).encode()), None, hub
         )
     assert hub_state["files"] == {}
@@ -135,14 +133,14 @@ def test_duplicate_rejected_including_failed(tmp_path, hub, hub_state):
     hub_state["files"][path]["status"] = FAILED
     with pytest.raises(
         gr.Error,
-        match="You already submitted this boundary for geometrical on this "
+        match="You already submitted this design for geometrical on this "
         "leaderboard version.",
     ):
         _submit(hub, tmp_path, 0)
     assert len(hub_state["files"]) == 1
 
 
-def test_same_boundary_new_version_accepted(tmp_path, hub, hub_state, monkeypatch):
+def test_same_design_new_version_accepted(tmp_path, hub, hub_state, monkeypatch):
     _submit(hub, tmp_path, 0)
     monkeypatch.setattr(submit, "CONSTELLARATION_VERSION", "9.9.9")
     _submit(hub, tmp_path, 0)
@@ -150,12 +148,12 @@ def test_same_boundary_new_version_accepted(tmp_path, hub, hub_state, monkeypatc
 
 
 def test_concurrent_duplicate_produces_one_record(tmp_path, hub, hub_state):
-    # A concurrent submit of the same boundary lands between read and commit.
+    # A concurrent submit of the same design lands between read and commit.
     concurrent, _ = submit.place_submission(
         {}, "geometrical", "alice", submit.CONSTELLARATION_VERSION, _design_json(0)
     )
     hub_state["conflicts"].append(concurrent)
-    with pytest.raises(gr.Error, match="You already submitted this boundary"):
+    with pytest.raises(gr.Error, match="You already submitted this design"):
         _submit(hub, tmp_path, 0)
     assert len(hub_state["files"]) == 1
 
@@ -188,12 +186,12 @@ def test_record_path_and_version(tmp_path, hub, hub_state, monkeypatch):
 
 
 def test_place_submission_is_a_plain_function_of_the_snapshot():
-    boundary_json = json.dumps(VACUUM)
+    design_json = json.dumps(VACUUM)
     files, position = submit.place_submission(
-        {}, "geometrical", "alice", "1.0", boundary_json
+        {}, "geometrical", "alice", "1.0", design_json
     )
     (record,) = files.values()
     assert record["status"] == "PENDING"
     assert position is None
     with pytest.raises(submit.DuplicateSubmission):
-        submit.place_submission(files, "geometrical", "alice", "1.0", boundary_json)
+        submit.place_submission(files, "geometrical", "alice", "1.0", design_json)
