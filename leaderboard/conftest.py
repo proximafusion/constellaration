@@ -44,6 +44,20 @@ def make_record():
     return build_record
 
 
+# The designs committed through memory hubs: (problem, sha) -> design_json.
+DESIGNS: dict[tuple[str, str], str] = {}
+
+
+@pytest.fixture(autouse=True)
+def design_store(monkeypatch):
+    """Serve `designs.load_design` from what memory hubs committed."""
+    import designs
+
+    DESIGNS.clear()
+    monkeypatch.setattr(designs, "load_design", lambda p, sha: DESIGNS[(p, sha)])
+    return DESIGNS
+
+
 def memory_head(state: dict) -> str:
     return state["sha"]
 
@@ -53,7 +67,12 @@ def memory_read(state: dict, sha: str) -> dict[str, dict]:  # noqa: ARG001
 
 
 def _apply(state: dict, files: dict[str, dict], message: str) -> str:
-    state["files"].update({path: dict(record) for path, record in files.items()})
+    for path, record in files.items():
+        record = dict(record)
+        if "design_json" in record:  # stored once, by hash, as the real store does
+            key = (record["problem_type"], record["design_sha256"])
+            DESIGNS[key] = record.pop("design_json")
+        state["files"][path] = record
     state["messages"].append(message)
     state["sha"] = str(int(state["sha"]) + 1)
     return state["sha"]

@@ -16,13 +16,13 @@ QUEUE_FIELDS = [
     "error",
     "worker_id",
     "claim_id",
-    "design_sha256",
+    "design_json",
     "evaluated",
 ]
 
 
 def build_queue_record(evaluation: int = 2) -> dict:
-    rec = new_record("geometrical", "alice", "1.0+g1", "{}", "2026-12-03T10:00:00")
+    rec = new_record("geometrical", "alice", "1.0+g1", "abc", "2026-12-03T10:00:00")
     return rec | {"evaluation": evaluation}
 
 
@@ -128,7 +128,7 @@ def test_backfill_rows_keeps_scored_designs(monkeypatch):
             "user": ["a", "b"],
             "problem_type": ["geometrical", "geometrical"],
             "score": [0.5, None],
-            "design_json": ["{}", "{}"],
+            "design_sha256": ["x", "y"],
             "submission_time": ["t1", "t2"],
             "request_id": ["a", "b"],
         }

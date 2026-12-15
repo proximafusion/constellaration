@@ -1,4 +1,3 @@
-import hashlib
 from datetime import datetime, timedelta
 
 import pytest
@@ -206,13 +205,13 @@ def test_queue_position(make_record):
 
 
 def test_new_record_fields():
-    r = new_record("g", "alice", "v", '{"x": 1}', "2026-12-03T10:00:00")
+    r = new_record("g", "alice", "v", "abc", "2026-12-03T10:00:00")
     assert r["status"] == QUEUED
     assert r["evaluation"] == 0
     assert r["claim_id"] is None
     assert r["submission_time"] == "2026-12-03T10:00:00"
     assert r["id"] == "g/v/2026-12-03T10-00-00_alice"
-    assert r["design_sha256"] == hashlib.sha256(b'{"x": 1}').hexdigest()
+    assert r["design_sha256"] == "abc"
 
 
 def _result(user, score, design, submitted, version="old", problem="geometrical"):
@@ -220,7 +219,7 @@ def _result(user, score, design, submitted, version="old", problem="geometrical"
         "user": user,
         "problem_type": problem,
         "score": score,
-        "design_json": design,
+        "design_sha256": design,
         "evaluator_version": version,
         "submission_time": submitted,
         "request_id": f"{problem}/{version}/{submitted}_{user}",
@@ -235,7 +234,7 @@ def _backfill_order(snapshot, results):
         if record is None:
             return picked
         assert record["status"] == BACKFILL
-        picked.append(record["design_json"])
+        picked.append(record["design_sha256"])
         snapshot[record["id"]] = {**record, "status": FINISHED}
     raise AssertionError("next_backfill never ran out")
 
@@ -259,9 +258,13 @@ def test_next_backfill_skips_what_was_tried_on_the_current_version(make_record):
         _result("alice", 0.6, "current", "2026-01-04T00:00:00", version="new"),
         _result("test", 0.5, "test user", "2026-01-05T00:00:00"),
     ]
-    sha = hashlib.sha256(b"tried").hexdigest()
     path, failed = make_record(
-        "alice", "geometrical", FAILED, "2026-01-06T00:00:00", sha=sha, version="new"
+        "alice",
+        "geometrical",
+        FAILED,
+        "2026-01-06T00:00:00",
+        sha="tried",
+        version="new",
     )
     assert _backfill_order({path: failed}, results) == ["twice"]
 
@@ -278,4 +281,4 @@ def test_next_backfill_is_not_blocked_by_a_running_record(make_record):
     results = [_result("alice", 0.9, "a1", "2026-01-01T00:00:00")]
     record = next_backfill({path: running}, results, "new", NOW)
     assert record is not None
-    assert record["design_json"] == "a1"
+    assert record["design_sha256"] == "a1"

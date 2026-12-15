@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Callable
 
+import designs
 from about import MAX_EVAL_PER_PROBLEM
 from evaluation import evaluate_problem
 from parquet_store import requests_hub
@@ -158,7 +159,8 @@ def holds_claim(hub: Hub, path: str, claim_id: str) -> bool:
 
 
 def evaluate_record(record: dict, evaluate: Callable = evaluate_problem):
-    return evaluate(record["problem_type"], record["design_json"])
+    design = designs.load_design(record["problem_type"], record["design_sha256"])
+    return evaluate(record["problem_type"], design)
 
 
 def run_once(

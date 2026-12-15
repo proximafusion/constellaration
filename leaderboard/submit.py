@@ -5,6 +5,7 @@ from typing import BinaryIO
 
 import gradio as gr
 from about import MAX_EVAL_PER_PROBLEM
+from designs import design_sha256
 from evaluation import check_submission
 from parquet_store import requests_hub
 from queue_hub import Hub, QueueBusy, guarded_commit
@@ -52,13 +53,16 @@ def place_submission(
     The position is None when the record goes straight to the evaluation queue.
     Raises DuplicateSubmission if the snapshot already holds this design.
     """
-    record = new_record(problem_type, user, version, design_json, now_iso())
-    if find_duplicate(snapshot, user, problem_type, version, record["design_sha256"]):
+    sha = design_sha256(design_json)
+    if find_duplicate(snapshot, user, problem_type, version, sha):
         raise DuplicateSubmission
-    # The timestamp names the file; never overwrite another submission.
+    record = new_record(problem_type, user, version, sha, now_iso())
+    # The timestamp names the record; never overwrite another submission.
     while record["id"] in snapshot:
-        record = new_record(problem_type, user, version, design_json, now_iso())
+        record = new_record(problem_type, user, version, sha, now_iso())
     path = record["id"]
+    # The commit stores the design once, by its hash, and drops it from the row.
+    record["design_json"] = design_json
     has_queued = any(
         r["user"] == user
         and r["problem_type"] == problem_type
