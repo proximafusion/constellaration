@@ -23,16 +23,16 @@ def _first_visit(demo):
 
 
 def test_first_visit_fills_picker(monkeypatch):
-    monkeypatch.setattr(boundary, "result_filenames", lambda: ["a.json", "b.json"])
+    monkeypatch.setattr(boundary, "result_ids", lambda: ["a", "b"])
     with gr.Blocks() as demo:
         tab.explore_tab()
     update = _first_visit(demo)()
-    assert update["choices"] == ["a.json", "b.json"]
-    assert update["value"] == "a.json"
+    assert update["choices"] == ["a", "b"]
+    assert update["value"] == "a"
 
 
 def test_first_visit_with_no_results(monkeypatch):
-    monkeypatch.setattr(boundary, "result_filenames", list)
+    monkeypatch.setattr(boundary, "result_ids", list)
     with gr.Blocks() as demo:
         tab.explore_tab()
     update = _first_visit(demo)()
@@ -74,7 +74,7 @@ def test_boundary_endpoint_accepts_entries_before_first_visit():
         for b in demo.blocks.values()
         if isinstance(b, gr.Dropdown) and b.label == "Choose a leaderboard entry"
     )
-    assert picker.preprocess("x_results.json") == "x_results.json"
+    assert picker.preprocess("x_eval0") == "x_eval0"
 
 
 def test_pareto_front_is_the_first_sub_tab():

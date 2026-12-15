@@ -187,13 +187,12 @@ HEADER_LINKS = [
 
 def get_leaderboard() -> pd.DataFrame:
     full_df = load_results().copy()  # shared cache: don't change it in place
-    if "result_filename" not in full_df.columns:
+    if "id" not in full_df.columns:
         return pd.DataFrame(columns=pd.Index(LEADERBOARD_COLUMNS))
-    full_df["full results"] = (
-        full_df["result_filename"]
-        .apply(lambda x: make_results_link(results_repo, x))
-        .astype(str)
-    )
+    full_df["full results"] = [
+        make_results_link(results_repo, problem, result)
+        for problem, result in zip(full_df["problem_type"], full_df["id"])
+    ]
     # The constellaration version the evaluator scored with.
     if "evaluator_version" not in full_df.columns:
         full_df["evaluator_version"] = None

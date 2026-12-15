@@ -13,53 +13,47 @@ BOUNDARY = {
 }
 
 
-def _result_file(tmp_path, problem_type, design=None):
-    path = tmp_path / "x_results.json"
+def _serve_result(monkeypatch, problem_type, design=None):
     design = design if design is not None else {"boundary": BOUNDARY}
-    path.write_text(
-        json.dumps({"problem_type": problem_type, "design_json": json.dumps(design)}),
-    )
-    return str(path)
+    row = {"id": "x", "problem_type": problem_type, "design_json": json.dumps(design)}
+    monkeypatch.setattr(boundary, "load_results", lambda: pd.DataFrame([row]))
 
 
-def test_mhd_stable_plots_first_design(monkeypatch, tmp_path):
+def test_mhd_stable_plots_first_design(monkeypatch):
     second = dict(BOUNDARY, r_cos=[[0.0, 2.0, 0.1]])
     designs = [{"boundary": BOUNDARY}, {"boundary": second}]
-    path = _result_file(tmp_path, "mhd_stable", designs)
-    monkeypatch.setattr(boundary, "read_result_from_hub", lambda _name: path)
+    _serve_result(monkeypatch, "mhd_stable", designs)
     plotted = []
     monkeypatch.setattr(boundary, "plot_surface", plotted.append)
-    boundary.boundary_figure("x_results.json")
+    boundary.boundary_figure("x")
     (surface,) = plotted
     assert surface.r_cos.tolist() == BOUNDARY["r_cos"]
 
 
-def test_finite_beta_plots_design_boundary(monkeypatch, tmp_path):
+def test_finite_beta_plots_design_boundary(monkeypatch):
     design = {"boundary": BOUNDARY, "pressure": {"axis_pressure": 1e4}}
-    path = _result_file(tmp_path, "max_beta", design)
-    monkeypatch.setattr(boundary, "read_result_from_hub", lambda _name: path)
+    _serve_result(monkeypatch, "max_beta", design)
     plotted = []
     monkeypatch.setattr(boundary, "plot_surface", plotted.append)
-    boundary.boundary_figure("x_results.json")
+    boundary.boundary_figure("x")
     (surface,) = plotted
     assert surface.r_cos.tolist() == BOUNDARY["r_cos"]
 
 
-def test_boundary_figure_plots_the_result_boundary(monkeypatch, tmp_path):
-    path = _result_file(tmp_path, "geometrical")
-    monkeypatch.setattr(boundary, "read_result_from_hub", lambda _name: path)
+def test_boundary_figure_plots_the_result_boundary(monkeypatch):
+    _serve_result(monkeypatch, "geometrical")
     plotted = []
     monkeypatch.setattr(boundary, "plot_surface", plotted.append)
-    boundary.boundary_figure("x_results.json")
+    boundary.boundary_figure("x")
     (surface,) = plotted
     assert surface.r_cos.tolist() == BOUNDARY["r_cos"]
 
 
-def test_result_filenames_lists_results(monkeypatch):
+def test_result_ids_lists_results(monkeypatch):
     frame = pd.DataFrame(
         {
             "user": ["alice", "test", "bob"],
-            "result_filename": ["a_results.json", "t_results.json", "b_results.json"],
+            "id": ["a", "t", "b"],
         }
     )
     monkeypatch.setattr(
@@ -67,23 +61,23 @@ def test_result_filenames_lists_results(monkeypatch):
         "load_results",
         lambda: frame,
     )
-    assert boundary.result_filenames() == ["a_results.json", "b_results.json"]
+    assert boundary.result_ids() == ["a", "b"]
 
 
-def test_result_filenames_empty_dataset(monkeypatch):
-    frame = pd.DataFrame(columns=pd.Index(["user", "result_filename"]))
+def test_result_ids_empty_dataset(monkeypatch):
+    frame = pd.DataFrame(columns=pd.Index(["user", "id"]))
     monkeypatch.setattr(
         boundary,
         "load_results",
         lambda: frame,
     )
-    assert boundary.result_filenames() == []
+    assert boundary.result_ids() == []
 
 
-def test_result_filenames_wraps_load_errors(monkeypatch):
+def test_result_ids_wraps_load_errors(monkeypatch):
     def fail(*_a, **_k):
         raise ConnectionError("offline")
 
     monkeypatch.setattr(boundary, "load_results", fail)
     with pytest.raises(gr.Error, match="Could not load results"):
-        boundary.result_filenames()
+        boundary.result_ids()

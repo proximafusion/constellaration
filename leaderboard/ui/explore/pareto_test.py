@@ -1,4 +1,3 @@
-import json
 from typing import Any, cast
 
 import numpy as np
@@ -14,8 +13,8 @@ def _single(problem, objective, violation, score, user="u"):
         "objective": objective,
         "feasibility": violation,
         "score": score,
-        "objectives": "[]",
-        "feasibilities": json.dumps(violation),
+        "objectives": [],
+        "feasibilities": [],
         "user": user,
         "submission_time": "t",
     }
@@ -28,8 +27,11 @@ def _mhd(designs, score, user="u"):
         "objective": 0.0,
         "feasibility": float(np.mean([d[2] for d in designs])),
         "score": score,
-        "objectives": json.dumps([[[g, False], [a, True]] for g, a, _ in designs]),
-        "feasibilities": json.dumps([v for _, _, v in designs]),
+        "objectives": [
+            [{"value": g, "minimize": False}, {"value": a, "minimize": True}]
+            for g, a, _ in designs
+        ],
+        "feasibilities": [v for _, _, v in designs],
         "user": user,
         "submission_time": "t",
     }

@@ -1,7 +1,8 @@
 """A dataset stored as one Parquet file per problem, behind the Hub interface."""
 
 import io
-from functools import partial
+import threading
+from functools import cache, partial
 
 import about
 import pyarrow as pa
@@ -22,6 +23,8 @@ class _State:
     def __init__(self) -> None:
         self.sha: str | None = None
         self.files: Files = {}
+        # Sessions share a store: read and build commits one at a time.
+        self.lock = threading.RLock()
 
 
 def _problem(path: str) -> str | None:
@@ -44,6 +47,13 @@ def read(
     api: HfApi, repo_id: str, schema: pa.Schema, state: _State, sha: str
 ) -> dict[str, dict]:
     """Every row at `sha`, downloading only files whose blob changed."""
+    with state.lock:
+        return _read(api, repo_id, schema, state, sha)
+
+
+def _read(
+    api: HfApi, repo_id: str, schema: pa.Schema, state: _State, sha: str
+) -> dict[str, dict]:
     entries = api.list_repo_tree(
         repo_id, repo_type="dataset", revision=sha, recursive=False
     )
@@ -81,17 +91,19 @@ def commit(
     message: str,
 ) -> str:
     """Upsert `changes` by id onto the rows at `parent`, iff it is still head."""
-    if state.sha != parent:
-        read(api, repo_id, schema, state, parent)
     by_problem: dict[str, dict[str, dict]] = {}
     for i, row in changes.items():
         by_problem.setdefault(row["problem_type"], {})[i] = row
-    operations = []
-    for problem, rows in by_problem.items():
-        merged = {**state.files.get(problem, ("", {}))[1], **rows}
-        operations.append(
-            CommitOperationAdd(f"{problem}.parquet", _parquet(merged, schema))
-        )
+    with state.lock:
+        if state.sha != parent:
+            _read(api, repo_id, schema, state, parent)
+        operations = [
+            CommitOperationAdd(
+                f"{problem}.parquet",
+                _parquet({**state.files.get(problem, ("", {}))[1], **rows}, schema),
+            )
+            for problem, rows in by_problem.items()
+        ]
     try:
         info = api.create_commit(
             repo_id=repo_id,
@@ -117,9 +129,11 @@ def store(api: HfApi, repo_id: str, schema: pa.Schema) -> Hub:
     )
 
 
+@cache
 def requests_hub() -> Hub:
     return store(about.API, about.requests_repo, REQUEST_SCHEMA)
 
 
+@cache
 def results_hub() -> Hub:
     return store(about.API, about.results_repo, RESULT_SCHEMA)

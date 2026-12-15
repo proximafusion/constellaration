@@ -36,13 +36,13 @@ def explore_tab() -> gr.Tab:
                 )
 
     def first_visit():
-        names = boundary.result_filenames()
+        names = boundary.result_ids()
         return gr.update(choices=names, value=names[0] if names else None)
 
-    def draw(result_filename):
-        if not result_filename:
+    def draw(result_id):
+        if not result_id:
             return None
-        return boundary.boundary_figure(result_filename)
+        return boundary.boundary_figure(result_id)
 
     # Selecting a value fires the picker's change event, which draws it.
     explore.select(first_visit, outputs=picker, api_visibility="private")

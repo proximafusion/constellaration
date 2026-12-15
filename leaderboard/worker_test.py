@@ -56,7 +56,7 @@ def _fake_evaluate(calls: dict, problem_type: str, design_json: str) -> dict:
 def _fake_write(calls: dict, record: dict, result) -> str:  # noqa: ARG001
     calls["log"].append(("write", record["id"]))
     calls["written"].append(dict(record))
-    return "result.json"
+    return "result"
 
 
 def _run_once(hub, calls, worker_id="w1", now=LATER, evaluate=None, status=None):
