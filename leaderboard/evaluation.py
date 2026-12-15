@@ -3,7 +3,6 @@
 import json
 import logging
 import time
-from pathlib import Path
 
 import pydantic
 from about import FINITE_BETA_PROBLEMS, MULTI_DESIGN_PROBLEMS, PROBLEM_TYPES
@@ -50,11 +49,10 @@ def check_submission(problem_type: str, raw: str) -> list[problems.Design]:
 
 
 def evaluate_problem(
-    problem_type: str, input_file: str
+    problem_type: str, design_json: str
 ) -> problems.EvaluationSingleObjective | problems.EvaluationMultiObjective:
-    """Score the submission record in `input_file` on `problem_type`."""
-    record = json.loads(Path(input_file).read_text())
-    designs = check_submission(problem_type, record["design_json"])
+    """Score the submitted `design_json` on `problem_type`."""
+    designs = check_submission(problem_type, design_json)
     design = designs[0]
 
     logger.info("Evaluating %s (%d designs)", problem_type, len(designs))

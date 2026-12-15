@@ -1,15 +1,12 @@
 """The evaluator: promotes queued submissions, claims one, scores it."""
 
-import json
 import logging
 import os
 import socket
-import tempfile
 import time
 import uuid
 from datetime import UTC, datetime
 from functools import partial
-from pathlib import Path
 from typing import Callable
 
 from about import MAX_EVAL_PER_PROBLEM
@@ -161,10 +158,7 @@ def holds_claim(hub: Hub, path: str, claim_id: str) -> bool:
 
 
 def evaluate_record(record: dict, evaluate: Callable = evaluate_problem):
-    with tempfile.TemporaryDirectory() as tmp:
-        input_file = Path(tmp) / "submission.json"
-        input_file.write_text(json.dumps(record))
-        return evaluate(record["problem_type"], str(input_file))
+    return evaluate(record["problem_type"], record["design_json"])
 
 
 def run_once(

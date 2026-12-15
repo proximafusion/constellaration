@@ -1,7 +1,5 @@
-import json
 from datetime import datetime, timedelta
 from functools import partial
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -47,8 +45,8 @@ def _new_calls(fail: Exception | None = None) -> dict:
     return {"fail": fail, "log": [], "written": []}
 
 
-def _fake_evaluate(calls: dict, problem_type: str, input_file: str) -> dict:
-    calls["log"].append(("evaluate", problem_type, input_file))
+def _fake_evaluate(calls: dict, problem_type: str, design_json: str) -> dict:
+    calls["log"].append(("evaluate", problem_type, design_json))
     if calls["fail"] is not None:
         exc, calls["fail"] = calls["fail"], None
         raise exc
@@ -202,12 +200,12 @@ def test_result_uses_evaluation(hub):
     assert calls["written"][0]["status"] == RUNNING
 
 
-def _recording_evaluate(seen: dict, problem_type, input_file):  # noqa: ARG001
-    seen.update(json.loads(Path(input_file).read_text()))
+def _recording_evaluate(seen: dict, problem_type, design_json):  # noqa: ARG001
+    seen["design_json"] = design_json
     return {}
 
 
-def test_evaluate_reads_record_file(hub, hub_state):
+def test_evaluate_gets_the_design(hub, hub_state):
     path = _add(hub, 0, PENDING)
     seen: dict = {}
     _run_once(hub, _new_calls(), evaluate=partial(_recording_evaluate, seen))

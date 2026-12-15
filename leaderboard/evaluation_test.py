@@ -100,22 +100,16 @@ def echo_problems(monkeypatch):
         monkeypatch.setattr(evaluation.problems, name, _Echo)
 
 
-def _record(tmp_path, value) -> str:
-    path = tmp_path / "submission.json"
-    path.write_text(json.dumps({"design_json": json.dumps(value)}))
-    return str(path)
-
-
 @pytest.mark.usefixtures("echo_problems")
 @pytest.mark.parametrize("problem_type", ["geometrical", "simple_to_build"])
-def test_boundary_problems_receive_the_boundary(tmp_path, problem_type):
-    received = evaluate_problem(problem_type, _record(tmp_path, VACUUM))
+def test_boundary_problems_receive_the_boundary(problem_type):
+    received = evaluate_problem(problem_type, json.dumps(VACUUM))
     assert isinstance(received, surface_rz_fourier.SurfaceRZFourier)
 
 
 @pytest.mark.usefixtures("echo_problems")
-def test_mhd_stable_receives_the_boundaries(tmp_path):
-    received = evaluate_problem("mhd_stable", _record(tmp_path, [VACUUM, VACUUM]))
+def test_mhd_stable_receives_the_boundaries():
+    received = evaluate_problem("mhd_stable", json.dumps([VACUUM, VACUUM]))
     assert isinstance(received, list)
     assert len(received) == 2
     assert all(isinstance(b, surface_rz_fourier.SurfaceRZFourier) for b in received)
@@ -123,18 +117,18 @@ def test_mhd_stable_receives_the_boundaries(tmp_path):
 
 @pytest.mark.usefixtures("echo_problems")
 @pytest.mark.parametrize("problem_type", ["max_beta", "simple_to_build_finite_beta"])
-def test_finite_beta_problems_receive_the_design(tmp_path, problem_type):
-    received = evaluate_problem(problem_type, _record(tmp_path, FINITE))
+def test_finite_beta_problems_receive_the_design(problem_type):
+    received = evaluate_problem(problem_type, json.dumps(FINITE))
     assert isinstance(received, problems.Design)
     assert received.pressure is not None
 
 
 @pytest.mark.slow
-def test_geometrical_vacuum_design_real_forward_model(tmp_path):
+def test_geometrical_vacuum_design_real_forward_model():
     boundary = initial_guess.generate_rotating_ellipse(
         aspect_ratio=8.0, elongation=1.5, rotational_transform=0.4, n_field_periods=3
     )
     design = {"boundary": json.loads(boundary.model_dump_json())}
-    result = evaluate_problem("geometrical", _record(tmp_path, design))
+    result = evaluate_problem("geometrical", json.dumps(design))
     assert isinstance(result, problems.EvaluationSingleObjective)
     assert 0.0 <= result.score <= 1.0
