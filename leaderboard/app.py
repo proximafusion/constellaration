@@ -21,6 +21,7 @@ import gradio as gr
 import pandas as pd
 from about import PROBLEM_TYPES, results_repo
 from huggingface_hub import HfApi
+from huggingface_hub.utils.tqdm import disable_progress_bars
 from queue_hub import Hub, QueueBusy, guarded_commit, requests_hub
 from queue_store import QUEUED
 from queue_views import (
@@ -36,6 +37,12 @@ from ui.explore.tab import explore_tab
 from utils import backfill_rows, load_results
 from version import CONSTELLARATION_VERSION
 from worker import BACKFILL_ENABLED, WORKER_ID, new_status, run_forever
+
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+disable_progress_bars()
 
 logger = logging.getLogger(__name__)
 
