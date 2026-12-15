@@ -6,7 +6,8 @@ from typing import BinaryIO
 import gradio as gr
 from about import MAX_EVAL_PER_PROBLEM
 from evaluation import check_submission
-from queue_hub import Hub, QueueBusy, guarded_commit, requests_hub
+from parquet_store import requests_hub
+from queue_hub import Hub, QueueBusy, guarded_commit
 from queue_store import (
     PENDING,
     QUEUED,

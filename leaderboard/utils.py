@@ -4,7 +4,8 @@ import pathlib
 import tempfile
 import threading
 import time
-from typing import Callable, NamedTuple, cast
+from collections.abc import Callable
+from typing import NamedTuple, cast
 
 import about
 import pandas as pd
@@ -208,7 +209,7 @@ def write_results(
     out["objectives"] = json.dumps(out.get("objectives", []))
     out["feasibilities"] = json.dumps(out.get("feasibility", []))
 
-    if "objective" not in out.keys():
+    if "objective" not in out:
         out["objective"] = 0.0
         out["minimize_objective"] = True
         out["feasibility"] = sum(out["feasibility"]) / len(out["feasibility"])
