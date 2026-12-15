@@ -34,7 +34,7 @@ def _add(hub, i, status=QUEUED, user="alice", problem="geometrical", **fields):
     if status in (PENDING, RUNNING):
         record["promoted_at"] = ts
     record.update(fields)
-    path = record["submission_filename"]
+    path = record["id"]
     hub.commit({path: record}, hub.head(), "seed")
     return path
 
@@ -56,7 +56,7 @@ def _fake_evaluate(calls: dict, problem_type: str, input_file: str) -> dict:
 
 
 def _fake_write(calls: dict, record: dict, result) -> str:  # noqa: ARG001
-    calls["log"].append(("write", record["submission_filename"]))
+    calls["log"].append(("write", record["id"]))
     calls["written"].append(dict(record))
     return "result.json"
 
@@ -102,7 +102,7 @@ def test_promotes_before_claiming(hub, hub_state):
     path = _add(hub, 0)
     calls = _new_calls()
     assert _run_once(hub, calls) == FINISHED
-    assert calls["written"][0]["submission_filename"] == path
+    assert calls["written"][0]["id"] == path
     assert hub_state["files"][path]["status"] == FINISHED
 
 
@@ -325,7 +325,7 @@ def test_idle_worker_backfills_an_old_design(hub, hub_state):
         "design_json": '{"i": 0}',
         "evaluator_version": "0.9",
         "submission_time": T0.isoformat(),
-        "submission_filename": "geometrical/0.9/old_alice.json",
+        "request_id": "geometrical/0.9/old_alice",
     }
     calls = _new_calls()
     outcome = worker.run_once(
@@ -339,7 +339,7 @@ def test_idle_worker_backfills_an_old_design(hub, hub_state):
     )
     assert outcome == FINISHED
     [record] = hub_state["files"].values()
-    assert record["resubmitted_from"] == old["submission_filename"]
+    assert record["resubmitted_from"] == old["request_id"]
     assert record["user"] == "alice"
     assert record["design_json"] == old["design_json"]
 
@@ -353,7 +353,7 @@ def test_idle_worker_backfills_while_another_worker_runs(hub, hub_state):
         "design_json": '{"old": 1}',
         "evaluator_version": "0.9",
         "submission_time": T0.isoformat(),
-        "submission_filename": "geometrical/0.9/old_alice.json",
+        "request_id": "geometrical/0.9/old_alice",
     }
     path = worker.backfill(hub, lambda: [old], partial(_fixed, LATER))
     assert path is not None

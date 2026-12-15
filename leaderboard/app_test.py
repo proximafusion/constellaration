@@ -219,11 +219,11 @@ REQUEUE_BASE = {
 
 
 def test_requeue_resets_fields_and_ignores_limit(hub, hub_state):
-    hub_state["files"]["done.json"] = {**REQUEUE_BASE, "status": FINISHED}
+    hub_state["files"]["done"] = {**REQUEUE_BASE, "status": FINISHED}
     for i in range(about.MAX_EVAL_PER_PROBLEM):
-        hub_state["files"][f"p{i}.json"] = {**REQUEUE_BASE, "status": PENDING}
-    assert app.requeue("done.json", hub, {}) == "Requeued done.json"
-    record = hub_state["files"]["done.json"]
+        hub_state["files"][f"p{i}"] = {**REQUEUE_BASE, "status": PENDING}
+    assert app.requeue("done", hub, {}) == "Requeued done"
+    record = hub_state["files"]["done"]
     assert record["status"] == QUEUED
     assert record["evaluation"] == 1
     assert record["submission_time"] == "2025-01-01T00:00:00"
@@ -231,20 +231,20 @@ def test_requeue_resets_fields_and_ignores_limit(hub, hub_state):
         assert record[key] is None
     assert record["worker_id"] is None
     assert record["claim_id"] is None
-    assert hub_state["messages"] == ["Requeue done.json"]
+    assert hub_state["messages"] == ["Requeue done"]
 
 
 def test_requeue_missing_submission_is_an_error(hub, hub_state):
     with pytest.raises(gr.Error):
-        app.requeue("nope.json", hub, {})
+        app.requeue("nope", hub, {})
     assert hub_state["files"] == {}
 
 
 def test_requeue_busy_queue_is_an_error(hub, hub_state):
-    hub_state["files"]["done.json"] = {**REQUEUE_BASE, "status": FINISHED}
+    hub_state["files"]["done"] = {**REQUEUE_BASE, "status": FINISHED}
     hub_state["always_conflict"] = True
     with pytest.raises(gr.Error, match="busy"):
-        app.requeue("done.json", hub, {})
+        app.requeue("done", hub, {})
 
 
 @pytest.mark.usefixtures("fake_results")
@@ -288,9 +288,9 @@ def test_snapshot_is_cached_for_30_seconds(hub):
 
 
 def test_requeue_clears_snapshot_cache(hub, hub_state):
-    hub_state["files"]["done.json"] = {"status": "FINISHED", "evaluation": 0}
+    hub_state["files"]["done"] = {"status": "FINISHED", "evaluation": 0}
     cache = {"snapshot": (0.0, {})}
-    app.requeue("done.json", hub, cache)
+    app.requeue("done", hub, cache)
     assert cache == {}
 
 
@@ -351,11 +351,9 @@ def _bearer(token: str) -> gr.Request:
 
 @pytest.mark.usefixtures("admin_hub")
 def test_admin_evaluate_takes_the_callers_bearer_token():
-    assert app.admin_evaluate("f.json", _bearer("admin-token"), None) == (
-        "Requeued f.json"
-    )
+    assert app.admin_evaluate("f", _bearer("admin-token"), None) == ("Requeued f")
     with pytest.raises(gr.Error, match="Not authorized"):
-        app.admin_evaluate("f.json", _bearer("user-token"), None)
+        app.admin_evaluate("f", _bearer("user-token"), None)
 
 
 @pytest.mark.usefixtures("fake_results")

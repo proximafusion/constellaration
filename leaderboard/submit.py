@@ -56,9 +56,9 @@ def place_submission(
     if find_duplicate(snapshot, user, problem_type, version, record["design_sha256"]):
         raise DuplicateSubmission
     # The timestamp names the file; never overwrite another submission.
-    while record["submission_filename"] in snapshot:
+    while record["id"] in snapshot:
         record = new_record(problem_type, user, version, design_json, now_iso())
-    path = record["submission_filename"]
+    path = record["id"]
     has_queued = any(
         r["user"] == user
         and r["problem_type"] == problem_type

@@ -16,10 +16,10 @@ from queue_store import (
     next_claim,
     promotions,
     queue_position,
-    result_path,
+    request_id,
+    result_id,
     safe_version,
     slots_used,
-    submission_path,
 )
 
 NOW = datetime(2026, 1, 10, 12, 0, 0)
@@ -35,11 +35,9 @@ def test_safe_version():
 
 
 def test_paths():
-    p = submission_path("geometrical", "1.0+g1", "2026-12-03T10-00-00", "alice")
-    assert p == "geometrical/1.0_g1/2026-12-03T10-00-00_alice.json"
-    assert (
-        result_path(p, 2) == "geometrical/1.0_g1/2026-12-03T10-00-00_alice_eval2.json"
-    )
+    p = request_id("geometrical", "1.0+g1", "2026-12-03T10-00-00", "alice")
+    assert p == "geometrical/1.0_g1/2026-12-03T10-00-00_alice"
+    assert result_id(p, 2) == "geometrical/1.0_g1/2026-12-03T10-00-00_alice_eval2"
 
 
 @pytest.mark.parametrize(
@@ -108,7 +106,7 @@ def test_promotions_fill_free_slots_oldest_first_never_above_limit(make_record):
         make_record("a", "g", QUEUED, "2026-01-01T00:00:10"),
         make_record("a", "g", QUEUED, "2026-01-01T00:00:20"),
     )
-    assert promotions(s, 5) == ["g/v/2026-01-01T00-00-10_a.json"]
+    assert promotions(s, 5) == ["g/v/2026-01-01T00-00-10_a"]
 
 
 def test_promotions_fill_all_free_slots_in_submission_order(make_record):
@@ -118,8 +116,8 @@ def test_promotions_fill_all_free_slots_in_submission_order(make_record):
         make_record("a", "g", QUEUED, "2026-01-01T00:00:20"),
     )
     assert promotions(s, 2) == [
-        "g/v/2026-01-01T00-00-10_a.json",
-        "g/v/2026-01-01T00-00-20_a.json",
+        "g/v/2026-01-01T00-00-10_a",
+        "g/v/2026-01-01T00-00-20_a",
     ]
 
 
@@ -142,9 +140,9 @@ def test_promotions_are_per_problem_and_per_user(make_record):
     )
     assert sorted(promotions(s, 5)) == sorted(
         [
-            "h/v/2026-01-01T00-02-00_a.json",
-            "h/v/2026-01-01T00-03-00_a.json",
-            "g/v/2026-01-01T00-04-00_b.json",
+            "h/v/2026-01-01T00-02-00_a",
+            "h/v/2026-01-01T00-03-00_a",
+            "g/v/2026-01-01T00-04-00_b",
         ]
     )
 
@@ -171,7 +169,7 @@ def test_next_claim_oldest_promoted_at_and_includes_stale(make_record):
             started="2026-01-09T11:00:00",
         ),  # fresh
     )
-    assert next_claim(s, NOW, STALE) == "g/v/2026-01-01T00-00-02_b.json"
+    assert next_claim(s, NOW, STALE) == "g/v/2026-01-01T00-00-02_b"
 
 
 def test_next_claim_none_when_nothing_claimable(make_record):
@@ -182,7 +180,7 @@ def test_next_claim_none_when_nothing_claimable(make_record):
 @pytest.mark.parametrize(
     ("user", "problem", "version", "expected"),
     [
-        ("a", "g", "1.0", "g/1.0/2026-01-01T00-00-01_a.json"),
+        ("a", "g", "1.0", "g/1.0/2026-01-01T00-00-01_a"),
         ("a", "g", "2.0", None),
         ("b", "g", "1.0", None),
         ("a", "h", "1.0", None),
@@ -204,7 +202,7 @@ def test_queue_position(make_record):
         make_record("a", "g", QUEUED, "2026-01-01T00:00:03"),
         make_record("a", "h", QUEUED, "2026-01-01T00:00:00"),
     )
-    assert queue_position(s, "g/v/2026-01-01T00-00-03_a.json") == 3
+    assert queue_position(s, "g/v/2026-01-01T00-00-03_a") == 3
 
 
 def test_new_record_fields():
@@ -213,7 +211,7 @@ def test_new_record_fields():
     assert r["evaluation"] == 0
     assert r["claim_id"] is None
     assert r["submission_time"] == "2026-12-03T10:00:00"
-    assert r["submission_filename"] == "g/v/2026-12-03T10-00-00_alice.json"
+    assert r["id"] == "g/v/2026-12-03T10-00-00_alice"
     assert r["design_sha256"] == hashlib.sha256(b'{"x": 1}').hexdigest()
 
 
@@ -225,7 +223,7 @@ def _result(user, score, design, submitted, version="old", problem="geometrical"
         "design_json": design,
         "evaluator_version": version,
         "submission_time": submitted,
-        "submission_filename": f"{problem}/{version}/{submitted}_{user}.json",
+        "request_id": f"{problem}/{version}/{submitted}_{user}",
     }
 
 
@@ -238,7 +236,7 @@ def _backfill_order(snapshot, results):
             return picked
         assert record["status"] == BACKFILL
         picked.append(record["design_json"])
-        snapshot[record["submission_filename"]] = {**record, "status": FINISHED}
+        snapshot[record["id"]] = {**record, "status": FINISHED}
     raise AssertionError("next_backfill never ran out")
 
 
