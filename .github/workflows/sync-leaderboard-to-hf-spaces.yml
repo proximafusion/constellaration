@@ -2,7 +2,8 @@ name: Sync leaderboard to Hugging Face Spaces
 
 on:
   push:
-    branches: [main]
+    tags:
+      - '*'
     paths:
       - "leaderboard/**"
       - "src/**"
