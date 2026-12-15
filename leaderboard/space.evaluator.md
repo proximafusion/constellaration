@@ -9,7 +9,7 @@ python_version: "3.12"
 app_file: leaderboard/app.py
 pinned: false
 datasets:
-  - proxima-fusion/constellaration-bench-v2-submissions
+  - proxima-fusion/constellaration-bench-v2-requests
   - proxima-fusion/constellaration-bench-v2-results
 ---
 
