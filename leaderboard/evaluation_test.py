@@ -138,3 +138,14 @@ def test_geometrical_vacuum_design_real_forward_model(tmp_path):
     result = evaluate_problem("geometrical", _record(tmp_path, design))
     assert isinstance(result, problems.EvaluationSingleObjective)
     assert 0.0 <= result.score <= 1.0
+
+
+def test_mhd_stable_accepts_twenty_designs():
+    assert len(load_designs("mhd_stable", _raw([VACUUM] * 20))) == 20
+
+
+def test_mhd_stable_rejects_more_than_twenty_designs():
+    with pytest.raises(
+        ValueError, match="^mhd_stable takes at most 20 Designs, got 21"
+    ):
+        load_designs("mhd_stable", _raw([VACUUM] * 21))

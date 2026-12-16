@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from functools import partial
 from operator import itemgetter
 
+from about import too_many_designs
+
 QUEUED = "QUEUED"
 PENDING = "PENDING"
 RUNNING = "RUNNING"
@@ -193,11 +195,14 @@ def _design_sha256(design_json: str) -> str:
 def _old_designs(results: list[dict], version: str) -> dict[tuple, dict]:
     """Results scored on another version, by (user, problem, design hash).
 
-    A design submitted more than once is kept once, with its best score.
+    A design submitted more than once is kept once, with its best score. One
+    with more than `MAX_DESIGNS` Designs is left out: it would now be rejected.
     """
     best: dict[tuple, dict] = {}
     for result in results:
         if result.get("evaluator_version") == version or result["user"] == "test":
+            continue
+        if too_many_designs(result["problem_type"], result["design_json"]):
             continue
         key = (
             result["user"],

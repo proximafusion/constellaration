@@ -1,4 +1,5 @@
 import hashlib
+import json
 from datetime import datetime, timedelta
 
 import pytest
@@ -281,3 +282,13 @@ def test_next_backfill_is_not_blocked_by_a_running_record(make_record):
     record = next_backfill({path: running}, results, "new", NOW)
     assert record is not None
     assert record["design_json"] == "a1"
+
+
+def test_next_backfill_skips_mhd_stable_with_more_than_twenty_designs():
+    many, enough = json.dumps([{}] * 21), json.dumps([{}] * 20)
+    results = [
+        _result("alice", 0.9, many, "2026-01-01T00:00:00", problem="mhd_stable"),
+        _result("alice", 0.8, enough, "2026-01-02T00:00:00", problem="mhd_stable"),
+        _result("bob", 0.7, many, "2026-01-03T00:00:00"),
+    ]
+    assert _backfill_order({}, results) == [enough, many]

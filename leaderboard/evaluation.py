@@ -6,7 +6,12 @@ import time
 from pathlib import Path
 
 import pydantic
-from about import FINITE_BETA_PROBLEMS, MULTI_DESIGN_PROBLEMS, PROBLEM_TYPES
+from about import (
+    FINITE_BETA_PROBLEMS,
+    MAX_DESIGNS,
+    MULTI_DESIGN_PROBLEMS,
+    PROBLEM_TYPES,
+)
 
 from constellaration import problems
 
@@ -22,7 +27,7 @@ def _parse_design(value) -> problems.Design:
 
 
 def load_designs(problem_type: str, raw: str) -> list[problems.Design]:
-    """The Designs in a submission: one, or a non-empty list for mhd_stable."""
+    """The Designs in a submission: one, or 1 to MAX_DESIGNS for mhd_stable."""
     if problem_type not in PROBLEM_TYPES:
         raise ValueError(f"Unknown problem type: {problem_type}")
     try:
@@ -32,6 +37,10 @@ def load_designs(problem_type: str, raw: str) -> list[problems.Design]:
     if problem_type in MULTI_DESIGN_PROBLEMS:
         if not isinstance(value, list) or not value:
             raise ValueError(f"{problem_type} takes a non-empty JSON list of Designs")
+        if len(value) > MAX_DESIGNS:
+            raise ValueError(
+                f"{problem_type} takes at most {MAX_DESIGNS} Designs, got {len(value)}"
+            )
         return [_parse_design(v) for v in value]
     if isinstance(value, list):
         raise ValueError(f"{problem_type} takes one Design object, not a list")

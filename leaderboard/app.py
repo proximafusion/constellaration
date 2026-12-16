@@ -17,6 +17,7 @@ import time
 from functools import partial
 from typing import Callable
 
+import about
 import gradio as gr
 import pandas as pd
 from about import PROBLEM_TYPES, results_repo
@@ -42,6 +43,7 @@ logging.basicConfig(
     level=os.environ.get("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+logging.getLogger("httpx").setLevel(logging.ERROR)  # logs every request
 disable_progress_bars()
 
 logger = logging.getLogger(__name__)
@@ -317,16 +319,18 @@ def gradio_interface() -> gr.Blocks:
 
             with gr.TabItem("✉️ Submit", elem_id="boundary-benchmark-tab-table"):
                 gr.Markdown(
-                    """
+                    f"""
                 # Design Evaluation Submission
                 Upload your Design JSON and select the problem type to get your
                 score.
 
-                A submission is a Design: `{"boundary": {...}, "pressure": {...}}`.
+                A submission is a Design:
+                `{{"boundary": {{...}}, "pressure": {{...}}}}`.
                 For `geometrical` and `simple_to_build`, submit one Design without
-                `pressure` (vacuum); for `mhd_stable`, a JSON list of them.
-                `max_beta` and `simple_to_build_finite_beta` need a `pressure`
-                profile (`IntegratedBernsteinProfile`). See
+                `pressure` (vacuum); for `mhd_stable`, a JSON list of up to
+                {about.MAX_DESIGNS} of them. `max_beta` and
+                `simple_to_build_finite_beta` need a `pressure` profile
+                (`IntegratedBernsteinProfile`). See
                 [`problems.py`](https://github.com/proximafusion/constellaration/blob/main/src/constellaration/problems.py).
                 """
                 )
