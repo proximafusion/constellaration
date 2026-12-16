@@ -249,6 +249,7 @@ if __name__ == "__main__":
         level=os.environ.get("LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    logging.getLogger("httpx").setLevel(logging.ERROR)
     run_forever(
         requests_hub(),
         WORKER_ID,
