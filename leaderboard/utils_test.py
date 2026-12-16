@@ -1,7 +1,5 @@
 import json
 from functools import partial
-from pathlib import Path
-from types import SimpleNamespace
 
 import datasets
 import pandas as pd
@@ -25,75 +23,66 @@ QUEUE_FIELDS = [
 ]
 
 
-def record_upload(uploads: dict, *, path_or_fileobj, path_in_repo, **_kwargs) -> None:
-    """Stand-in for HfApi.upload_file: keep each uploaded file's JSON content."""
-    uploads["contents"].append(json.loads(Path(path_or_fileobj).read_text()))
-    uploads["paths"].append(path_in_repo)
-
-
-@pytest.fixture
-def uploads() -> dict:
-    return {"contents": [], "paths": []}
-
-
-@pytest.fixture
-def recording_api(uploads):
-    return SimpleNamespace(upload_file=partial(record_upload, uploads))
-
-
 def build_queue_record(evaluation: int = 2) -> dict:
     rec = new_record("geometrical", "alice", "1.0+g1", "{}", "2026-12-03T10:00:00")
     return rec | {"evaluation": evaluation}
 
 
-def test_result_path_and_versions(recording_api, uploads):
-    path = utils.write_results(
-        build_queue_record(), SCALAR_RESULT, "2.0", api=recording_api
-    )
-    assert path == "geometrical/1.0_g1/2026-12-03T10-00-00_alice_eval2.json"
-    assert uploads["paths"] == [path]
-    uploaded = uploads["contents"][0]
-    assert uploaded["constellaration_version"] == "1.0+g1"
-    assert uploaded["evaluator_version"] == "2.0"
-    assert uploaded["result_filename"] == path
+def _written(hub_state) -> dict:
+    [row] = hub_state["files"].values()
+    return row
+
+
+def test_result_id_and_versions(hub, hub_state):
+    result_id = utils.write_results(build_queue_record(), SCALAR_RESULT, "2.0", hub)
+    assert result_id == "geometrical/1.0_g1/2026-12-03T10-00-00_alice_eval2"
+    row = _written(hub_state)
+    assert row["id"] == result_id
+    assert row["request_id"] == "geometrical/1.0_g1/2026-12-03T10-00-00_alice"
+    assert row["constellaration_version"] == "1.0+g1"
+    assert row["evaluator_version"] == "2.0"
 
 
 @pytest.mark.parametrize("field", QUEUE_FIELDS)
-def test_result_has_no_queue_field(recording_api, uploads, field):
-    utils.write_results(build_queue_record(), SCALAR_RESULT, "2.0", api=recording_api)
-    assert field not in uploads["contents"][0]
+def test_result_has_no_queue_field(hub, hub_state, field):
+    utils.write_results(build_queue_record(), SCALAR_RESULT, "2.0", hub)
+    assert field not in _written(hub_state)
 
 
-def test_result_keeps_submission_fields(recording_api, uploads):
-    utils.write_results(build_queue_record(), SCALAR_RESULT, "2.0", api=recording_api)
-    uploaded = uploads["contents"][0]
-    assert uploaded["user"] == "alice"
-    assert uploaded["evaluation"] == 2
+def test_result_keeps_submission_fields(hub, hub_state):
+    utils.write_results(build_queue_record(), SCALAR_RESULT, "2.0", hub)
+    row = _written(hub_state)
+    assert row["user"] == "alice"
+    assert row["evaluation"] == 2
 
 
-def test_evaluation_object_is_recorded(recording_api, uploads):
+def test_evaluation_object_is_recorded(hub, hub_state):
     result = problems.EvaluationSingleObjective(
         objective=0.5, minimize_objective=True, feasibility=0.0, score=0.9
     )
-    utils.write_results(build_queue_record(), result, "2.0", api=recording_api)
-    uploaded = uploads["contents"][0]
-    assert uploaded["objective"] == 0.5
-    assert uploaded["minimize_objective"] is True
-    assert uploaded["score"] == 0.9
+    utils.write_results(build_queue_record(), result, "2.0", hub)
+    row = _written(hub_state)
+    assert row["objective"] == 0.5
+    assert row["minimize_objective"] is True
+    assert row["score"] == 0.9
+    assert row["objectives"] == []
+    assert row["feasibilities"] == []
 
 
-def test_list_feasibility_is_averaged_when_no_objective(recording_api, uploads):
-    utils.write_results(
-        build_queue_record(),
-        {"objectives": [1.0, 2.0], "feasibility": [0.0, 0.5], "score": 0.1},
-        "2.0",
-        api=recording_api,
+def test_multi_objective_result_keeps_per_design_values(hub, hub_state):
+    result = problems.EvaluationMultiObjective(
+        objectives=[[(1.0, True)], [(2.0, False)]], feasibility=[0.0, 0.5], score=0.1
     )
-    uploaded = uploads["contents"][0]
-    assert uploaded["objective"] == 0.0
-    assert uploaded["minimize_objective"] is True
-    assert uploaded["feasibility"] == 0.25
-    assert json.loads(uploaded["objectives"]) == [1.0, 2.0]
+    utils.write_results(build_queue_record(), result, "2.0", hub)
+    row = _written(hub_state)
+    assert row["objective"] == 0.0
+    assert row["minimize_objective"] is True
+    assert row["feasibility"] == 0.25
+    assert row["feasibilities"] == [0.0, 0.5]
+    assert row["objectives"] == [
+        [{"value": 1.0, "minimize": True}],
+        [{"value": 2.0, "minimize": False}],
+    ]
 
 
 def test_get_user_is_removed():
@@ -176,3 +165,9 @@ def test_download_results_accepts_files_with_different_columns(tmp_path, monkeyp
     assert sorted(frame.index) == ["a", "b", "c", "d"]
     assert frame.loc["d", "resubmitted_from"] == "a.json"
     assert pd.isna(frame.loc["a", "resubmitted_from"])
+
+
+def test_decide_result_skips_an_existing_id():
+    row = {"id": "geometrical/v/t_alice_eval0"}
+    assert utils.decide_result({row["id"]: row}, row) is None
+    assert utils.decide_result({}, row) == ({row["id"]: row}, row["id"])

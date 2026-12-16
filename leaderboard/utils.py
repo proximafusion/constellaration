@@ -1,10 +1,8 @@
-import json
 import logging
-import pathlib
-import tempfile
 import threading
 import time
 from collections.abc import Callable
+from functools import partial
 from typing import NamedTuple, cast
 
 import about
@@ -15,6 +13,8 @@ from datasets import Features, Value, load_dataset
 from datasets.data_files import EmptyDatasetError
 from datasets.exceptions import DatasetNotFoundError
 from huggingface_hub import hf_hub_download
+from parquet_store import results_hub
+from queue_hub import Hub, guarded_commit
 from queue_store import result_id
 from version import CONSTELLARATION_VERSION
 
@@ -189,43 +189,50 @@ QUEUE_FIELDS = {
 }
 
 
+def result_row(record: dict, result, evaluator_version: str) -> dict:
+    """The results-dataset row for evaluating the queue `record`."""
+    if isinstance(result, pydantic.BaseModel):
+        result = result.model_dump()
+    row = {k: v for k, v in record.items() if k not in QUEUE_FIELDS | {"id"}}
+    row.update(result)
+    row["id"] = result_id(record["id"], record["evaluation"])
+    row["request_id"] = record["id"]
+    row["evaluator_version"] = evaluator_version
+    if "objective" in result:  # one design
+        row["objectives"] = []
+        row["feasibilities"] = []
+    else:  # several designs: per-design values, plus their mean feasibility
+        row["objectives"] = [
+            [{"value": value, "minimize": minimize} for value, minimize in design]
+            for design in result["objectives"]
+        ]
+        row["feasibilities"] = list(result["feasibility"])
+        row["objective"] = 0.0
+        row["minimize_objective"] = True
+        row["feasibility"] = sum(row["feasibilities"]) / len(row["feasibilities"])
+    return row
+
+
+def decide_result(
+    snapshot: dict[str, dict], row: dict
+) -> tuple[dict[str, dict], str] | None:
+    """Add `row` unless a result with its id is already there."""
+    if row["id"] in snapshot:
+        return None
+    return {row["id"]: row}, row["id"]
+
+
 def write_results(
     record: dict,
     result,
     evaluator_version: str = CONSTELLARATION_VERSION,
-    api=None,
+    hub: Hub | None = None,
 ) -> str:
-    """Upload the result of evaluating `record`. Returns the result path."""
-    api = about.API if api is None else api
-    path = result_id(record["id"], record["evaluation"]) + ".json"
-    if isinstance(result, pydantic.BaseModel):
-        result = result.model_dump()
-
-    out = {k: v for k, v in record.items() if k not in QUEUE_FIELDS}
-    out.update(result)
-    out["evaluator_version"] = evaluator_version
-    out["result_filename"] = path
-
-    out["objectives"] = json.dumps(out.get("objectives", []))
-    out["feasibilities"] = json.dumps(out.get("feasibility", []))
-
-    if "objective" not in out:
-        out["objective"] = 0.0
-        out["minimize_objective"] = True
-        out["feasibility"] = sum(out["feasibility"]) / len(out["feasibility"])
-
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
-        json.dump(out, tmp)
-        tmp.flush()
-        tmp_name = tmp.name
-
-    api.upload_file(
-        path_or_fileobj=tmp_name,
-        path_in_repo=path,
-        repo_id=results_repo,
-        repo_type="dataset",
-        commit_message=f"Add result data for {path}",
+    """Publish the result of evaluating `record`. Returns the result id."""
+    row = result_row(record, result, evaluator_version)
+    guarded_commit(
+        hub or results_hub(),
+        partial(decide_result, row=row),
+        f"Add result {row['id']}",
     )
-
-    pathlib.Path(tmp_name).unlink()
-    return path
+    return row["id"]
