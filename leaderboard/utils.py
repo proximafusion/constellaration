@@ -8,14 +8,11 @@ from typing import NamedTuple, cast
 import about
 import pandas as pd
 import pydantic
-from about import requests_repo, results_repo
-from datasets import Features, Value, load_dataset
-from datasets.data_files import EmptyDatasetError
-from datasets.exceptions import DatasetNotFoundError
-from huggingface_hub import hf_hub_download
+from about import results_repo
 from parquet_store import results_hub
 from queue_hub import Hub, guarded_commit
 from queue_store import result_id
+from schemas import RESULT_SCHEMA
 from version import CONSTELLARATION_VERSION
 
 logger = logging.getLogger(__name__)
@@ -44,54 +41,25 @@ def results_head() -> str | None:
         return None
 
 
-RESULT_FEATURES = Features(
-    {
-        "submission_filename": Value("string"),
-        "submission_time": Value("string"),
-        "problem_type": Value("string"),
-        "user": Value("string"),
-        "constellaration_version": Value("string"),
-        "design_json": Value("string"),
-        "evaluation": Value("int64"),
-        "resubmitted_from": Value("string"),
-        "objective": Value("float64"),
-        "minimize_objective": Value("bool"),
-        "feasibility": Value("float64"),
-        "score": Value("float64"),
-        "evaluator_version": Value("string"),
-        "result_filename": Value("string"),
-        "objectives": Value("string"),
-        "feasibilities": Value("string"),
-        "mirrored_from_repo": Value("string"),
-        "mirrored_from_revision": Value("string"),
-        "mirrored_from_filename": Value("string"),
-    }
-)
+def _result_rows(sha: str | None) -> list[dict]:
+    hub = results_hub()
+    return list(hub.read(sha or hub.head()).values())
 
 
-def _download_results(sha: str | None) -> pd.DataFrame:
+def _download_results(sha: str | None) -> pd.DataFrame | None:
+    """The results at `sha`, or None if they could not be read."""
     try:
-        # Explicit data_files: otherwise `datasets` infers splits from path names,
-        # and a `.dev` version directory makes every result a validation row.
-        ds = load_dataset(
-            results_repo,
-            data_files="**/*.json",
-            split="train",
-            revision=sha,
-            features=RESULT_FEATURES,
-        )
-    except EmptyDatasetError:
-        # The dataset exists but holds no results yet.
-        return pd.DataFrame()
-    except (DatasetNotFoundError, FileNotFoundError):
+        rows = _result_rows(sha)
+    except Exception:
         logger.warning(
-            "Results dataset %s not found or not readable; check that HF_TOKEN "
-            "has read access to it. Showing an empty leaderboard.",
+            "Could not read the results dataset %s; check that HF_TOKEN has read "
+            "access to it. Showing an empty leaderboard.",
             results_repo,
+            exc_info=True,
         )
-        return pd.DataFrame()
-    # `to_pandas` keeps the columns of an empty dataset; `pd.DataFrame` doesn't.
-    return latest_evaluations(cast(pd.DataFrame, ds.to_pandas()))
+        return None
+    frame = pd.DataFrame(rows, columns=pd.Index(RESULT_SCHEMA.names))
+    return latest_evaluations(frame)
 
 
 BACKFILL_COLUMNS = [
@@ -122,12 +90,8 @@ def latest_evaluations(frame: pd.DataFrame) -> pd.DataFrame:
 
     A worker that lost its claim can still publish an older evaluation.
     """
-    if not {"submission_filename", "evaluation", "result_filename"} <= set(
-        frame.columns
-    ):
-        return frame
-    ordered = frame.sort_values(["evaluation", "result_filename"], kind="stable")
-    latest = ordered.drop_duplicates("submission_filename", keep="last")
+    ordered = frame.sort_values(["evaluation", "id"], kind="stable")
+    latest = ordered.drop_duplicates("request_id", keep="last")
     return cast(pd.DataFrame, latest.sort_index())
 
 
@@ -155,26 +119,11 @@ def load_results(
             cache["results"] = cached._replace(checked=now)
             return cached.frame
         frame = _download_results(sha)
+        if frame is None:  # cached without a sha, so the next call retries
+            frame = pd.DataFrame(columns=pd.Index(RESULT_SCHEMA.names))
+            sha = None
         cache["results"] = CachedResults(now, sha, frame)
         return frame
-
-
-def read_result_from_hub(filename):
-    local_path = hf_hub_download(
-        repo_id=results_repo,
-        repo_type="dataset",
-        filename=filename,
-    )
-    return local_path
-
-
-def read_submission_from_hub(filename):
-    local_path = hf_hub_download(
-        repo_id=requests_repo,
-        repo_type="dataset",
-        filename=filename,
-    )
-    return local_path
 
 
 QUEUE_FIELDS = {

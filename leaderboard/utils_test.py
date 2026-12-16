@@ -1,7 +1,5 @@
-import json
 from functools import partial
 
-import datasets
 import pandas as pd
 import pytest
 import utils
@@ -92,11 +90,11 @@ def test_get_user_is_removed():
 def test_load_results_downloads_only_when_the_dataset_changes(monkeypatch):
     loads = []
 
-    def load_dataset(*_args, revision, **_kwargs):
-        loads.append(revision)
-        return datasets.Dataset.from_pandas(pd.DataFrame({"user": [revision]}))
+    def result_rows(sha):
+        loads.append(sha)
+        return [{"id": sha, "request_id": sha, "evaluation": 0, "user": sha}]
 
-    monkeypatch.setattr(utils, "load_dataset", load_dataset)
+    monkeypatch.setattr(utils, "_result_rows", result_rows)
     head = {"sha": "a"}
     now = {"t": 0.0}
     load = partial(
@@ -114,18 +112,14 @@ def test_load_results_downloads_only_when_the_dataset_changes(monkeypatch):
 
 
 def test_load_results_keeps_the_latest_evaluation_per_submission(monkeypatch):
-    rows = pd.DataFrame(
-        {
-            "submission_filename": ["a.json", "a.json", "b.json"],
-            "evaluation": [1, 0, 0],
-            "result_filename": ["a_eval1.json", "a_eval0.json", "b_eval0.json"],
-        }
-    )
-    monkeypatch.setattr(
-        utils, "load_dataset", lambda *_a, **_k: datasets.Dataset.from_pandas(rows)
-    )
+    rows = [
+        {"id": "a_eval1", "request_id": "a", "evaluation": 1},
+        {"id": "a_eval0", "request_id": "a", "evaluation": 0},
+        {"id": "b_eval0", "request_id": "b", "evaluation": 0},
+    ]
+    monkeypatch.setattr(utils, "_result_rows", lambda _sha: rows)
     frame = utils.load_results(cache={}, head=lambda: None)
-    assert sorted(frame["result_filename"]) == ["a_eval1.json", "b_eval0.json"]
+    assert sorted(frame["id"]) == ["a_eval1", "b_eval0"]
 
 
 def test_backfill_rows_keeps_scored_designs(monkeypatch):
@@ -145,29 +139,22 @@ def test_backfill_rows_keeps_scored_designs(monkeypatch):
     assert row["evaluator_version"] is None
 
 
-def test_download_results_accepts_files_with_different_columns(tmp_path, monkeypatch):
-    """A later file with an extra column must not break the schema of earlier ones."""
-    plain = tmp_path / "geometrical" / "0.4.0"
-    later = tmp_path / "geometrical" / "0.4.1"
-    plain.mkdir(parents=True)
-    later.mkdir(parents=True)
-    for name in ["a", "b", "c"]:
-        record = {"submission_filename": f"{name}.json", "user": name, "score": 1.0}
-        (plain / f"{name}_eval0.json").write_text(json.dumps(record))
-    backfill = {
-        "submission_filename": "d.json",
-        "user": "d",
-        "resubmitted_from": "a.json",
-    }
-    (later / "d_eval0.json").write_text(json.dumps(backfill))
-    monkeypatch.setattr(utils, "results_repo", str(tmp_path))
-    frame = utils._download_results(None).set_index("user")
-    assert sorted(frame.index) == ["a", "b", "c", "d"]
-    assert frame.loc["d", "resubmitted_from"] == "a.json"
-    assert pd.isna(frame.loc["a", "resubmitted_from"])
-
-
 def test_decide_result_skips_an_existing_id():
     row = {"id": "geometrical/v/t_alice_eval0"}
     assert utils.decide_result({row["id"]: row}, row) is None
     assert utils.decide_result({}, row) == ({row["id"]: row}, row["id"])
+
+
+def test_a_failed_results_load_is_retried(monkeypatch):
+    outcomes = [OSError("offline"), [{"id": "a_eval0", "request_id": "a"}]]
+
+    def result_rows(_sha):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(utils, "_result_rows", result_rows)
+    load = partial(utils.load_results, cache={}, head=lambda: "a", clock=lambda: 0.0)
+    assert load().empty
+    assert list(load()["id"]) == ["a_eval0"]

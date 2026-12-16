@@ -6,14 +6,10 @@ from typing import cast
 
 import about
 import app
-import datasets
 import gradio as gr
 import gradio.oauth
-import pandas as pd
 import pytest
 import utils
-from datasets.data_files import EmptyDatasetError
-from datasets.exceptions import DatasetNotFoundError
 from queue_store import FINISHED, PENDING, QUEUED
 from worker import new_status
 
@@ -45,21 +41,27 @@ ROWS = [
         "problem_type": "geometrical",
         "user": "alice",
         "score": 0.9,
-        "result_filename": "a_results.json",
+        "id": "a_eval0",
+        "request_id": "a",
+        "evaluation": 0,
     },
     {
         "submission_time": "2025-06-02 10:00:00",
         "problem_type": "mhd_stable",
         "user": "bob",
         "score": 12.0,
-        "result_filename": "b_results.json",
+        "id": "b_eval0",
+        "request_id": "b",
+        "evaluation": 0,
     },
     {
         "submission_time": "2025-06-03 10:00:00",
         "problem_type": "geometrical",
         "user": "test",
         "score": 1.0,
-        "result_filename": "t_results.json",
+        "id": "t_eval0",
+        "request_id": "t",
+        "evaluation": 0,
     },
 ]
 
@@ -69,10 +71,7 @@ def fake_results(monkeypatch):
     """Patch the results dataset; returns the mutable list of rows it serves."""
     rows = [dict(r) for r in ROWS]
 
-    def load_dataset(*_args, **_kwargs):
-        return datasets.Dataset.from_pandas(pd.DataFrame(rows))
-
-    monkeypatch.setattr(utils, "load_dataset", load_dataset)
+    monkeypatch.setattr(utils, "_result_rows", lambda _sha: rows)
     return rows
 
 
@@ -130,7 +129,9 @@ def test_refresh_keeps_filters(fake_results):
             "problem_type": "geometrical",
             "user": "alice",
             "score": 0.95,
-            "result_filename": "a2_results.json",
+            "id": "a2_eval0",
+            "request_id": "a2",
+            "evaluation": 0,
         }
     )
     update, _csv = view(columns, "alice", ["geometrical"])
@@ -140,9 +141,7 @@ def test_refresh_keeps_filters(fake_results):
 
 
 def test_interface_builds_with_no_rows(monkeypatch):
-    columns = ["submission_time", "problem_type", "user", "score", "result_filename"]
-    empty = datasets.Dataset.from_pandas(pd.DataFrame(columns=pd.Index(columns)))
-    monkeypatch.setattr(utils, "load_dataset", lambda *_a, **_k: empty)
+    monkeypatch.setattr(utils, "_result_rows", lambda _sha: [])
     app.gradio_interface()
 
 
@@ -156,9 +155,9 @@ def test_constellaration_is_imported_from_src():
 @pytest.fixture
 def missing_results(monkeypatch):
     def missing(*_a, **_k):
-        raise DatasetNotFoundError("no such dataset")
+        raise OSError("no such dataset")
 
-    monkeypatch.setattr(utils, "load_dataset", missing)
+    monkeypatch.setattr(utils, "_result_rows", missing)
 
 
 @pytest.mark.usefixtures("missing_results")
@@ -182,10 +181,7 @@ def test_missing_results_dataset_logs_access_warning(caplog):
 
 
 def test_empty_results_dataset_is_an_empty_board_without_warning(monkeypatch, caplog):
-    def empty(*_a, **_k):
-        raise EmptyDatasetError("no data files")
-
-    monkeypatch.setattr(utils, "load_dataset", empty)
+    monkeypatch.setattr(utils, "_result_rows", lambda _sha: [])
     with caplog.at_level("WARNING"):
         frame = app.get_leaderboard()
     assert frame.empty
@@ -315,18 +311,6 @@ def test_failed_submit_keeps_snapshot_cache(monkeypatch):
     with pytest.raises(gr.Error):
         app.submit("geometrical", None, None, cache)
     assert "snapshot" in cache
-
-
-def test_get_leaderboard_reads_results_under_dev_versions(tmp_path, monkeypatch):
-    """A `.dev` version directory must not turn the results into a dev split."""
-    folder = tmp_path / "geometrical" / "0.4.1.dev40_gebb9fdba1"
-    folder.mkdir(parents=True)
-    (folder / "2025-06-01T10-00-00_alice_eval0.json").write_text(
-        pd.DataFrame([ROWS[0]]).to_json(orient="records", lines=True)
-    )
-    monkeypatch.setattr(utils, "results_repo", str(tmp_path))
-    frame = app.get_leaderboard()
-    assert list(frame["user"].str.contains("alice")) == [True]
 
 
 ADMIN_ORGS = [{"name": "proxima-fusion", "roleInOrg": "admin"}]

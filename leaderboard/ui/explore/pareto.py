@@ -10,7 +10,6 @@ The front is the set of feasible, non-dominated points after filtering, under
 the directions chosen for each axis.
 """
 
-import json
 import math
 from dataclasses import dataclass
 from typing import Any, cast
@@ -162,13 +161,13 @@ def _single_values(row: pd.Series, metric: str) -> float:
 
 def _design_values(row: pd.Series) -> pd.DataFrame:
     """Per-design metrics of one mhd_stable row."""
-    objectives = json.loads(row.get("objectives") or "[]")
-    violations = json.loads(row.get("feasibilities") or "[]")
-    if not isinstance(violations, list):
-        violations = [violations] * len(objectives)
+    objectives = row.get("objectives")
+    violations = row.get("feasibilities")
+    objectives = [] if objectives is None else list(objectives)
+    violations = [] if violations is None else list(violations)
     records = []
     for objective, violation in zip(objectives, violations):
-        (lgradb, _), (aspect, _) = objective
+        lgradb, aspect = (o["value"] for o in objective)
         records.append({LGRADB: lgradb, "Aspect ratio": aspect, VIOLATION: violation})
     return pd.DataFrame(records, columns=pd.Index([LGRADB, "Aspect ratio", VIOLATION]))
 

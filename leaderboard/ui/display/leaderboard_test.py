@@ -15,7 +15,7 @@ from ui.display.leaderboard import (
     write_csv,
 )
 
-BASE = "https://huggingface.co/datasets/org/results/blob/main"
+BASE = "https://huggingface.co/datasets/org/results/viewer/geometrical/train?q="
 
 
 def _link(url, text):
@@ -32,8 +32,8 @@ def _frame():
             "problem type": ["geometrical", "mhd_stable"],
             "score": [0.5, 0.5],
             "full results": [
-                _link(f"{BASE}/a_results.json", "link"),
-                _link(f"{BASE}/b_results.json", "link"),
+                _link(f"{BASE}a_eval0", "link"),
+                _link(f"{BASE}b_eval0", "link"),
             ],
         }
     )
@@ -104,8 +104,8 @@ def test_write_csv_turns_links_into_urls(tmp_path):
     assert path.endswith("leaderboard.csv")
     out = pd.read_csv(path)
     assert list(out["full results"]) == [
-        f"{BASE}/a_results.json",
-        f"{BASE}/b_results.json",
+        f"{BASE}a_eval0",
+        f"{BASE}b_eval0",
     ]
     assert list(out["user"]) == ["alice", "bob"]
 
