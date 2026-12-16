@@ -8,7 +8,7 @@ import gradio as gr
 import pytest
 import queue_hub
 import submit
-from queue_store import FAILED, FINISHED, PENDING, submission_path
+from queue_store import FAILED, FINISHED, PENDING, request_id
 
 VACUUM = {
     "boundary": {
@@ -94,7 +94,7 @@ def test_submission_time_is_naive_utc_without_deprecated_utcnow(
     # No UTC offset: the timestamp is part of the file name.
     assert stamp.tzinfo is None
     assert abs(datetime.now(UTC).replace(tzinfo=None) - stamp) < timedelta(minutes=1)
-    assert "+" not in record["submission_filename"]
+    assert "+" not in record["id"]
 
 
 def test_not_logged_in_rejected(tmp_path, hub, hub_state):
@@ -179,9 +179,9 @@ def test_record_path_and_version(tmp_path, hub, hub_state, monkeypatch):
     _submit(hub, tmp_path, 0)
     ((path, record),) = hub_state["files"].items()
     stamp = record["submission_time"].replace(":", "-")
-    assert path == submission_path("geometrical", "1.2+dev/x", stamp, "alice")
+    assert path == request_id("geometrical", "1.2+dev/x", stamp, "alice")
     assert path.startswith("geometrical/1.2_dev_x/")
-    assert record["submission_filename"] == path
+    assert record["id"] == path
     assert record["constellaration_version"] == "1.2+dev/x"
 
 

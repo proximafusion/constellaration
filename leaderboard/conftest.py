@@ -24,9 +24,9 @@ def build_record(
     version="v",
 ):
     """Return `(path, record)` for a minimal queue record."""
-    path = f"{problem}/{version}/{submitted.replace(':', '-')}_{user}.json"
+    path = f"{problem}/{version}/{submitted.replace(':', '-')}_{user}"
     return path, {
-        "submission_filename": path,
+        "id": path,
         "submission_time": submitted,
         "problem_type": problem,
         "user": user,

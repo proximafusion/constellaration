@@ -15,7 +15,7 @@ from datasets import Features, Value, load_dataset
 from datasets.data_files import EmptyDatasetError
 from datasets.exceptions import DatasetNotFoundError
 from huggingface_hub import hf_hub_download
-from queue_store import result_path
+from queue_store import result_id
 from version import CONSTELLARATION_VERSION
 
 logger = logging.getLogger(__name__)
@@ -101,7 +101,7 @@ BACKFILL_COLUMNS = [
     "design_json",
     "evaluator_version",
     "submission_time",
-    "submission_filename",
+    "request_id",
 ]
 
 
@@ -197,7 +197,7 @@ def write_results(
 ) -> str:
     """Upload the result of evaluating `record`. Returns the result path."""
     api = about.API if api is None else api
-    path = result_path(record["submission_filename"], record["evaluation"])
+    path = result_id(record["id"], record["evaluation"]) + ".json"
     if isinstance(result, pydantic.BaseModel):
         result = result.model_dump()
 

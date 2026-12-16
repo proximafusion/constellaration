@@ -2,7 +2,6 @@
 
 import hashlib
 import os
-import posixpath
 import re
 from datetime import UTC, datetime
 from functools import partial
@@ -32,31 +31,13 @@ def safe_version(version: str) -> str:
     return _UNSAFE_VERSION_CHARS.sub("_", version)
 
 
-def submission_path(problem_type: str, version: str, timestamp: str, user: str) -> str:
+def request_id(problem_type: str, version: str, timestamp: str, user: str) -> str:
     """`timestamp` must already have `:` replaced by `-`."""
-    return f"{problem_type}/{safe_version(version)}/{timestamp}_{user}.json"
+    return f"{problem_type}/{safe_version(version)}/{timestamp}_{user}"
 
 
-def result_path(submission_filename: str, evaluation: int) -> str:
-    directory = posixpath.dirname(submission_filename)
-    stem = posixpath.basename(submission_filename).removesuffix(".json")
-    return f"{directory}/{stem}_eval{evaluation}.json"
-
-
-# Keys every queue record must have; records without them are skipped on read.
-REQUIRED_FIELDS = (
-    "submission_filename",
-    "submission_time",
-    "problem_type",
-    "user",
-    "constellaration_version",
-    "design_sha256",
-    "status",
-    "promoted_at",
-    "started_at",
-    "evaluation",
-    "claim_id",
-)
+def result_id(request_id: str, evaluation: int) -> str:
+    return f"{request_id}_eval{evaluation}"
 
 
 def new_record(
@@ -67,9 +48,7 @@ def new_record(
     timestamp: str,
 ) -> dict:
     return {
-        "submission_filename": submission_path(
-            problem_type, version, timestamp.replace(":", "-"), user
-        ),
+        "id": request_id(problem_type, version, timestamp.replace(":", "-"), user),
         "submission_time": timestamp,
         "problem_type": problem_type,
         "user": user,
@@ -84,6 +63,7 @@ def new_record(
         "evaluation": 0,
         "worker_id": None,
         "claim_id": None,
+        "resubmitted_from": None,
     }
 
 
@@ -248,7 +228,7 @@ def next_backfill(
     for owned in by_owner.values():
         owned.sort(key=lambda pair: pair[1]["score"], reverse=True)
         ranked.extend(
-            (rank, r["submission_time"], r["submission_filename"], r)
+            (rank, r["submission_time"], r["request_id"], r)
             for rank, (key, r) in enumerate(owned)
             if key not in tried
         )
@@ -259,11 +239,11 @@ def next_backfill(
     record = new_record(
         best["problem_type"], best["user"], version, best["design_json"], timestamp
     )
-    if record["submission_filename"] in snapshot:  # same user, same instant
+    if record["id"] in snapshot:  # same user, same instant
         return None
     record.update(
         status=BACKFILL,
         promoted_at=timestamp,  # lets a stale claim on it be taken over
-        resubmitted_from=best["submission_filename"],
+        resubmitted_from=best["request_id"],
     )
     return record

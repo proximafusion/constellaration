@@ -147,7 +147,7 @@ def test_backfill_rows_keeps_scored_designs(monkeypatch):
             "score": [0.5, None],
             "design_json": ["{}", "{}"],
             "submission_time": ["t1", "t2"],
-            "submission_filename": ["a.json", "b.json"],
+            "request_id": ["a", "b"],
         }
     )
     monkeypatch.setattr(utils, "load_results", lambda: rows)

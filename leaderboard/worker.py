@@ -102,7 +102,7 @@ def decide_backfill(
     record = next_backfill(snapshot, results(), CONSTELLARATION_VERSION, clock())
     if record is None:
         return None
-    path = record["submission_filename"]
+    path = record["id"]
     return {path: record}, path
 
 
