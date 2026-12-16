@@ -23,7 +23,8 @@ import pandas as pd
 from about import PROBLEM_TYPES, results_repo
 from huggingface_hub import HfApi
 from huggingface_hub.utils.tqdm import disable_progress_bars
-from queue_hub import Hub, QueueBusy, guarded_commit, requests_hub
+from parquet_store import requests_hub
+from queue_hub import Hub, QueueBusy, guarded_commit
 from queue_store import QUEUED
 from queue_views import (
     evaluation_queue_frame,

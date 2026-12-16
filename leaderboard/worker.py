@@ -14,7 +14,8 @@ from typing import Callable
 
 from about import MAX_EVAL_PER_PROBLEM
 from evaluation import evaluate_problem
-from queue_hub import Hub, guarded_commit, requests_hub
+from parquet_store import requests_hub
+from queue_hub import Hub, guarded_commit
 from queue_store import (
     FAILED,
     FINISHED,
