@@ -66,7 +66,7 @@ BACKFILL_COLUMNS = [
     "user",
     "problem_type",
     "score",
-    "design_json",
+    "design_sha256",
     "evaluator_version",
     "submission_time",
     "request_id",
@@ -79,7 +79,7 @@ def backfill_rows() -> list[dict]:
     if not set(BACKFILL_COLUMNS) - {"evaluator_version"} <= set(frame.columns):
         return []
     frame = frame.reindex(columns=BACKFILL_COLUMNS)
-    frame = frame.dropna(subset=["score", "design_json"])
+    frame = frame.dropna(subset=["score", "design_sha256"])
     frame["evaluator_version"] = frame["evaluator_version"].astype(object)
     frame = frame.where(frame.notna(), None)
     return cast(list[dict], frame.to_dict("records"))
@@ -134,7 +134,7 @@ QUEUE_FIELDS = {
     "error",
     "worker_id",
     "claim_id",
-    "design_sha256",
+    "design_json",
 }
 
 

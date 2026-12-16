@@ -20,7 +20,6 @@ REQUEST_ROW = {
     "problem_type": "geometrical",
     "user": "alice",
     "constellaration_version": "1.0",
-    "design_json": "{}",
     "design_sha256": "abc",
     "status": "QUEUED",
     "promoted_at": None,
@@ -40,7 +39,7 @@ RESULT_ROW = {
     "problem_type": "mhd_stable",
     "user": "alice",
     "constellaration_version": "1.0",
-    "design_json": "[]",
+    "design_sha256": "def",
     "evaluation": 0,
     "resubmitted_from": None,
     "objective": 0.0,
@@ -128,3 +127,11 @@ def test_a_failed_download_raises_and_is_retried(tmp_path):
         other.read(other.head())
     api.hf_hub_download = download
     assert other.read(other.head()) == {REQUEST_ROW["id"]: REQUEST_ROW}
+
+
+def test_a_design_is_stored_once_by_hash(tmp_path):
+    api = FakeApi(REQUEST_SCHEMA, tmp_path)
+    hub = store(cast(HfApi, api), "org/repo", REQUEST_SCHEMA)
+    hub.commit({REQUEST_ROW["id"]: {**REQUEST_ROW, "design_json": "{}"}}, "0", "add")
+    assert api.commits[-1]["designs/geometrical/abc.json"] == b"{}"
+    assert hub.read(hub.head()) == {REQUEST_ROW["id"]: REQUEST_ROW}

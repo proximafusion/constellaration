@@ -1,13 +1,13 @@
 """Pure rules for the submission and evaluation queues. No Hub access."""
 
-import hashlib
 import os
 import re
 from datetime import UTC, datetime
 from functools import partial
 from operator import itemgetter
 
-from about import too_many_designs
+import designs
+from about import MULTI_DESIGN_PROBLEMS, too_many_designs
 
 QUEUED = "QUEUED"
 PENDING = "PENDING"
@@ -44,7 +44,7 @@ def new_record(
     problem_type: str,
     user: str,
     version: str,
-    design_json: str,
+    design_sha256: str,
     timestamp: str,
 ) -> dict:
     return {
@@ -53,8 +53,7 @@ def new_record(
         "problem_type": problem_type,
         "user": user,
         "constellaration_version": version,
-        "design_json": design_json,
-        "design_sha256": hashlib.sha256(design_json.encode("utf-8")).hexdigest(),
+        "design_sha256": design_sha256,
         "status": QUEUED,
         "promoted_at": None,
         "started_at": None,
@@ -168,10 +167,6 @@ def next_claim(
     return min(backfills)[1] if backfills else None
 
 
-def _design_sha256(design_json: str) -> str:
-    return hashlib.sha256(design_json.encode("utf-8")).hexdigest()
-
-
 def _old_designs(results: list[dict], version: str) -> dict[tuple, dict]:
     """Results scored on another version, by (user, problem, design hash).
 
@@ -182,13 +177,12 @@ def _old_designs(results: list[dict], version: str) -> dict[tuple, dict]:
     for result in results:
         if result.get("evaluator_version") == version or result["user"] == "test":
             continue
-        if too_many_designs(result["problem_type"], result["design_json"]):
+        problem = result["problem_type"]
+        if problem in MULTI_DESIGN_PROBLEMS and too_many_designs(
+            problem, designs.load_design(problem, result["design_sha256"])
+        ):
             continue
-        key = (
-            result["user"],
-            result["problem_type"],
-            _design_sha256(result["design_json"]),
-        )
+        key = (result["user"], result["problem_type"], result["design_sha256"])
         if key not in best or result["score"] > best[key]["score"]:
             best[key] = result
     return best
@@ -237,7 +231,7 @@ def next_backfill(
     best = min(ranked, key=itemgetter(0, 1, 2))[3]
     timestamp = now.isoformat()
     record = new_record(
-        best["problem_type"], best["user"], version, best["design_json"], timestamp
+        best["problem_type"], best["user"], version, best["design_sha256"], timestamp
     )
     if record["id"] in snapshot:  # same user, same instant
         return None

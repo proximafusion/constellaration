@@ -7,6 +7,7 @@ import pytest
 import submit
 import worker
 from about import MAX_EVAL_PER_PROBLEM
+from designs import design_sha256
 from queue_hub import guarded_commit
 from queue_store import (
     BACKFILL,
@@ -27,7 +28,9 @@ LATER = T0 + timedelta(hours=1)
 
 def _add(hub, i, status=QUEUED, user="alice", problem="geometrical", **fields):
     ts = (T0 + timedelta(seconds=i)).isoformat()
-    record = new_record(problem, user, "1.0", f'{{"i": {i}}}', ts)
+    design = f'{{"i": {i}}}'
+    record = new_record(problem, user, "1.0", design_sha256(design), ts)
+    record["design_json"] = design
     record["status"] = status
     if status in (PENDING, RUNNING):
         record["promoted_at"] = ts
@@ -205,11 +208,11 @@ def _recording_evaluate(seen: dict, problem_type, design_json):  # noqa: ARG001
     return {}
 
 
-def test_evaluate_gets_the_design(hub, hub_state):
-    path = _add(hub, 0, PENDING)
+def test_evaluate_gets_the_design(hub):
+    _add(hub, 0, PENDING)
     seen: dict = {}
     _run_once(hub, _new_calls(), evaluate=partial(_recording_evaluate, seen))
-    assert seen["design_json"] == hub_state["files"][path]["design_json"]
+    assert seen["design_json"] == '{"i": 0}'
 
 
 def test_two_workers_claim_each_record_once(hub, hub_state):
@@ -315,12 +318,13 @@ def test_claims_pending_before_backfill(hub, hub_state):
     assert [c[0] for c in claims if c is not None] == [pending, backfill]
 
 
-def test_idle_worker_backfills_an_old_design(hub, hub_state):
+def test_idle_worker_backfills_an_old_design(hub, hub_state, design_store):
+    design_store[("geometrical", "old-sha")] = '{"i": 0}'
     old = {
         "user": "alice",
         "problem_type": "geometrical",
         "score": 0.9,
-        "design_json": '{"i": 0}',
+        "design_sha256": "old-sha",
         "evaluator_version": "0.9",
         "submission_time": T0.isoformat(),
         "request_id": "geometrical/0.9/old_alice",
@@ -339,7 +343,7 @@ def test_idle_worker_backfills_an_old_design(hub, hub_state):
     [record] = hub_state["files"].values()
     assert record["resubmitted_from"] == old["request_id"]
     assert record["user"] == "alice"
-    assert record["design_json"] == old["design_json"]
+    assert record["design_sha256"] == old["design_sha256"]
 
 
 def test_idle_worker_backfills_while_another_worker_runs(hub, hub_state):
@@ -348,7 +352,7 @@ def test_idle_worker_backfills_while_another_worker_runs(hub, hub_state):
         "user": "alice",
         "problem_type": "geometrical",
         "score": 0.9,
-        "design_json": '{"old": 1}',
+        "design_sha256": "old-sha",
         "evaluator_version": "0.9",
         "submission_time": T0.isoformat(),
         "request_id": "geometrical/0.9/old_alice",

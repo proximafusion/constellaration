@@ -7,6 +7,7 @@ from functools import cache, partial
 import about
 import pyarrow as pa
 import pyarrow.parquet as pq
+from designs import design_path
 from huggingface_hub import CommitOperationAdd, HfApi
 from huggingface_hub.errors import HfHubHTTPError
 from huggingface_hub.hf_api import RepoFile
@@ -90,9 +91,17 @@ def commit(
     parent: str,
     message: str,
 ) -> str:
-    """Upsert `changes` by id onto the rows at `parent`, iff it is still head."""
+    """Upsert `changes` by id onto the rows at `parent`, iff it is still head.
+
+    A row carrying `design_json` also writes that design, once, by its hash.
+    """
     by_problem: dict[str, dict[str, dict]] = {}
+    designs: list[CommitOperationAdd] = []
     for i, row in changes.items():
+        if "design_json" in row:
+            row = dict(row)
+            path = design_path(row["problem_type"], row["design_sha256"])
+            designs.append(CommitOperationAdd(path, row.pop("design_json").encode()))
         by_problem.setdefault(row["problem_type"], {})[i] = row
     with state.lock:
         if state.sha != parent:
@@ -103,7 +112,7 @@ def commit(
                 _parquet({**state.files.get(problem, ("", {}))[1], **rows}, schema),
             )
             for problem, rows in by_problem.items()
-        ]
+        ] + designs
     try:
         info = api.create_commit(
             repo_id=repo_id,

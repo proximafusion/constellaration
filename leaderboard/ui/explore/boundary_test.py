@@ -15,8 +15,9 @@ BOUNDARY = {
 
 def _serve_result(monkeypatch, problem_type, design=None):
     design = design if design is not None else {"boundary": BOUNDARY}
-    row = {"id": "x", "problem_type": problem_type, "design_json": json.dumps(design)}
+    row = {"id": "x", "problem_type": problem_type, "design_sha256": "s"}
     monkeypatch.setattr(boundary, "load_results", lambda: pd.DataFrame([row]))
+    monkeypatch.setattr(boundary, "load_design", lambda _p, _s: json.dumps(design))
 
 
 def test_mhd_stable_plots_first_design(monkeypatch):

@@ -73,11 +73,12 @@ def test_bad_file_rejected_before_upload(tmp_path, hub, hub_state, content, erro
     assert hub_state["files"] == {}
 
 
-def test_valid_design_stored_as_record(tmp_path, hub, hub_state):
+def test_valid_design_stored_as_record(tmp_path, hub, hub_state, design_store):
     text = json.dumps(VACUUM)
     submit.submit_design("geometrical", _upload(tmp_path, text.encode()), PROFILE, hub)
     (record,) = hub_state["files"].values()
-    assert record["design_json"] == text
+    assert design_store[("geometrical", record["design_sha256"])] == text
+    assert "design_json" not in record
     assert record["problem_type"] == "geometrical"
     assert record["user"] == "alice"
 
