@@ -1,4 +1,6 @@
+import contextlib
 import json
+import logging
 
 import jax
 import jax.numpy as jnp
@@ -189,3 +191,54 @@ def test_elongation_gradient():
             )
 
         assert_directional_derivative(metric)
+
+
+@contextlib.contextmanager
+def _count_compilations():
+    """Count XLA compilations inside the block."""
+    compiled: list[str] = []
+
+    class Handler(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            if "Finished XLA compilation" in record.getMessage():
+                compiled.append(record.getMessage())
+
+    handler = Handler()
+    logger = logging.getLogger("jax")
+    logger.addHandler(handler)
+    try:
+        with jax.log_compiles(True):
+            yield compiled
+    finally:
+        logger.removeHandler(handler)
+
+
+def _elliptical_wout(scale: float) -> vmec_utils.VmecppWOut:
+    return vmec_utils.VmecppWOut.model_construct(
+        lasym=False,
+        nfp=3,
+        xm=np.array([0, 1, 1, 1, 1, 1]),
+        xn=np.array([0, -6, -3, 0, 3, 6]),
+        rmnc=jnp.array([10.0, 0.0, 0.0, 0.25 * scale, 0.0, 0.0])[:, None],
+        zmns=jnp.array([0.0, -0.05, 0.1, 0.6 * scale, 0.1, -0.05])[:, None],
+        raxis_cc=jnp.array([10.0]),
+        zaxis_cs=jnp.zeros(1),
+    )
+
+
+@pytest.mark.parametrize(
+    "metric",
+    [
+        lambda wout: geometry_utils.max_elongation(wout, 64, 8),
+        geometry_utils.equilibrium_average_triangularity,
+    ],
+    ids=["max_elongation", "equilibrium_average_triangularity"],
+)
+def test_metric_compiles_once_per_shape(metric):
+    # Recompiling on every call grows JAX's caches without bound: the
+    # evaluator ran out of memory scoring many boundaries in one process.
+    with vmecpp.enable_x64(True):
+        metric(_elliptical_wout(1.0))
+        with _count_compilations() as compiled:
+            metric(_elliptical_wout(1.1))
+    assert compiled == []
