@@ -19,7 +19,10 @@ datasets:
 # ConStellaration Leaderboard
 
 This file is the Space's README: the sync workflow copies it to the root
-`README.md` of the Space. Edit it here, not on the Hub.
+`README.md` of the Space. Edit it here, not on the Hub. In the same way,
+`dataset.requests.md` and `dataset.results.md` are uploaded as the READMEs of
+the requests and results datasets. They give the dataset viewer one config
+per problem, which the "full results" links rely on.
 
 ## Layout
 
