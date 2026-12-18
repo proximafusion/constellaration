@@ -39,11 +39,11 @@ def test_first_visit_with_no_results(monkeypatch):
     assert update["value"] is None
 
 
-def test_explore_has_both_sub_tabs():
+def test_explore_has_all_sub_tabs():
     with gr.Blocks() as demo:
         tab.explore_tab()
     labels = {b.label for b in demo.blocks.values() if isinstance(b, gr.Tab)}
-    assert {"Boundary visualizer", "Pareto front"} <= labels
+    assert {"Boundary visualizer", "Pareto front", "Score history"} <= labels
 
 
 def test_draw_pareto_warns_on_inverted_bounds(monkeypatch):

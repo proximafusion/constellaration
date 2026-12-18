@@ -12,7 +12,7 @@ from typing import Any
 
 import gradio as gr
 from ui.display.theme import PLOT_CLASS, PLOT_OWN_COLORS_CLASS
-from ui.explore import boundary, pareto
+from ui.explore import boundary, history, pareto
 from version import CONSTELLARATION_VERSION
 
 
@@ -35,6 +35,29 @@ def explore_tab() -> gr.Tab:
                 plot = gr.Plot(
                     label="Boundary", show_label=False, elem_classes=[PLOT_CLASS]
                 )
+        with gr.Tab("Score history"):
+            history_plot = gr.Plot(
+                label="Score history", show_label=False, elem_classes=[PLOT_CLASS]
+            )
+            with gr.Row():
+                history_problem = gr.Dropdown(
+                    choices=pareto.PROBLEMS,
+                    value=pareto.DEFAULT_PROBLEM,
+                    label="Problem",
+                )
+                metric = gr.Dropdown(
+                    choices=list(pareto.METRICS[pareto.DEFAULT_PROBLEM]),
+                    value=pareto.SCORE,
+                    label="Metric",
+                )
+                history_reload = gr.Button(value="Reload")
+            highlight = gr.Dropdown(
+                choices=[],
+                value=[],
+                multiselect=True,
+                allow_custom_value=True,
+                label="Highlight entries",
+            )
 
     def first_visit():
         names = boundary.result_ids()
@@ -46,8 +69,49 @@ def explore_tab() -> gr.Tab:
         return boundary.boundary_figure(result_id)
 
     # Selecting a value fires the picker's change event, which draws it.
+    def change_history_problem(problem):
+        entries = history.results(problem)
+        ids = entries["id"].tolist() if "id" in entries.columns else []
+        return (
+            gr.update(choices=list(pareto.METRICS[problem]), value=pareto.SCORE),
+            gr.update(choices=ids, value=[]),
+        )
+
+    def draw_history(problem, metric, highlight):
+        if metric not in pareto.METRICS[problem]:
+            return gr.skip()  # The problem just changed; its metrics are on the way.
+        return history.history_figure(
+            history.results(problem), problem, metric, highlight
+        )
+
     explore.select(first_visit, outputs=picker, api_visibility="private")
     front.refresh(explore.select, fill=True)
+    history_inputs = [history_problem, metric, highlight]
+    for event in (explore.select, history_problem.change):
+        event(
+            change_history_problem,
+            inputs=history_problem,
+            outputs=[metric, highlight],
+            api_visibility="private",
+        ).then(
+            draw_history,
+            inputs=history_inputs,
+            outputs=history_plot,
+            api_visibility="private",
+        )
+    for event in (metric.input, highlight.input):
+        event(
+            draw_history,
+            inputs=history_inputs,
+            outputs=history_plot,
+            api_visibility="private",
+        )
+    history_reload.click(
+        draw_history,
+        inputs=history_inputs,
+        outputs=history_plot,
+        api_name="score_history",
+    )
     picker.change(draw, inputs=picker, outputs=plot, api_name="boundary")
     reload_button.click(draw, inputs=picker, outputs=plot, api_visibility="private")
     return explore
