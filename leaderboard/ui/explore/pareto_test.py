@@ -321,3 +321,24 @@ def test_search_trace_order_and_visibility():
     assert traces["Infeasible (me)"].marker.color == pareto.INFEASIBLE_COLOR
     assert traces["Feasible (me)"].marker.line.width <= 1.5
     assert traces["Pareto front (me)"].line.width <= 1.5
+
+
+def test_filter_versions_keeps_selected_versions():
+    frame = pd.DataFrame({"evaluator_version": ["1.0", "2.0", None, "3.0"]})
+    kept = pareto.filter_versions(frame, ["2.0", "unknown"])
+    assert list(kept["evaluator_version"].fillna("unknown")) == ["2.0", "unknown"]
+
+
+def test_filter_versions_with_no_selection_keeps_everything():
+    frame = pd.DataFrame({"evaluator_version": ["1.0", "2.0"]})
+    assert len(pareto.filter_versions(frame, [])) == 2
+    assert len(pareto.filter_versions(frame, None)) == 2
+
+
+def test_version_choices_include_current():
+    frame = pd.DataFrame({"evaluator_version": ["1.0", None, "1.0"]})
+    assert set(pareto.version_choices(frame, current="2.0")) == {
+        "1.0",
+        "2.0",
+        "unknown",
+    }

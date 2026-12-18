@@ -13,6 +13,7 @@ from typing import Any
 import gradio as gr
 from ui.display.theme import PLOT_CLASS, PLOT_OWN_COLORS_CLASS
 from ui.explore import boundary, pareto
+from version import CONSTELLARATION_VERSION
 
 
 def explore_tab() -> gr.Tab:
@@ -46,7 +47,7 @@ def explore_tab() -> gr.Tab:
 
     # Selecting a value fires the picker's change event, which draws it.
     explore.select(first_visit, outputs=picker, api_visibility="private")
-    front.refresh(explore.select)
+    front.refresh(explore.select, fill=True)
     picker.change(draw, inputs=picker, outputs=plot, api_name="boundary")
     reload_button.click(draw, inputs=picker, outputs=plot, api_visibility="private")
     return explore
@@ -78,7 +79,17 @@ def _axis_controls(name: str, metrics: dict[str, pareto.Metric], default: str):
 
 
 def draw_pareto(
-    problem, x_metric, x_dir, x_lo, x_hi, y_metric, y_dir, y_lo, y_hi, search=""
+    problem,
+    x_metric,
+    x_dir,
+    x_lo,
+    x_hi,
+    y_metric,
+    y_dir,
+    y_lo,
+    y_hi,
+    search="",
+    versions=None,
 ):
     """The Pareto figure for the controls' values."""
     axes = []
@@ -91,9 +102,8 @@ def draw_pareto(
         if lower is not None and upper is not None and lower > upper:
             gr.Warning(f"{name} lower bound is above its upper bound; not filtering.")
         axes.append(pareto.Axis(metric, direction, lower, upper))
-    figure = pareto.pareto_figure(
-        pareto.leaderboard_results(), problem, *axes, highlight=search
-    )
+    results = pareto.filter_versions(pareto.leaderboard_results(), versions)
+    figure = pareto.pareto_figure(results, problem, *axes, highlight=search)
     searched = (search or "").strip()
     if searched and not any(
         (t.name or "").endswith(f"({searched})") for t in pareto.traces(figure)
@@ -120,14 +130,13 @@ def _bound_sliders(low: float, high: float) -> tuple[dict, dict]:
     )
 
 
-def reset_bounds(problem, x_metric, y_metric):
+def reset_bounds(problem, x_metric, y_metric, versions=None):
     """Bound sliders spanning the data, set to the full range (no filter)."""
     metrics = pareto.METRICS[problem]
     if x_metric not in metrics or y_metric not in metrics:
         return (gr.skip(),) * 4
-    ranges = pareto.axis_ranges(
-        pareto.leaderboard_results(), problem, x_metric, y_metric
-    )
+    results = pareto.filter_versions(pareto.leaderboard_results(), versions)
+    ranges = pareto.axis_ranges(results, problem, x_metric, y_metric)
     if ranges is None:
         return _bound_sliders(0, 1) * 2
     (x_lo, x_hi), (y_lo, y_hi) = ranges
@@ -154,12 +163,21 @@ def _pareto_tab() -> _Pareto:
                 problem = gr.Dropdown(
                     choices=pareto.PROBLEMS, value=first, label="Problem"
                 )
+                # Choices are filled from the data on first visit and reload.
+                # A checkbox group like the Leaderboard's filter: Gradio's
+                # multiselect dropdown arrow doesn't open its list.
+                version = gr.CheckboxGroup(
+                    choices=[CONSTELLARATION_VERSION],
+                    value=[CONSTELLARATION_VERSION],
+                    label="Version",
+                    info="None selected shows all versions",
+                )
                 reload_button = gr.Button(value="Reload")
             with gr.Column(scale=2):
                 x = _axis_controls("X", metrics, default_x)
             with gr.Column(scale=2):
                 y = _axis_controls("Y", metrics, default_y)
-    inputs = [problem, *x, *y, search]
+    inputs = [problem, *x, *y, search, version]
     bounds = [x[2], x[3], y[2], y[3]]
 
     def change_problem(problem):
@@ -174,11 +192,24 @@ def _pareto_tab() -> _Pareto:
         found = pareto.METRICS[problem].get(metric)
         return found.default_direction if found else gr.skip()
 
-    def refresh(event):
+    def fill_versions(selected):
+        choices = pareto.version_choices(
+            pareto.leaderboard_results(), CONSTELLARATION_VERSION
+        )
+        return gr.update(choices=choices, value=selected)
+
+    def refresh(event, fill=False):
         """Reset the bound sliders to the data, then redraw."""
+        if fill:
+            event = event(
+                fill_versions,
+                inputs=version,
+                outputs=version,
+                api_visibility="private",
+            ).then
         event(
             reset_bounds,
-            inputs=[problem, x[0], y[0]],
+            inputs=[problem, x[0], y[0], version],
             outputs=bounds,
             api_visibility="private",
         ).then(draw_pareto, inputs=inputs, outputs=plot, api_visibility="private")
@@ -205,5 +236,6 @@ def _pareto_tab() -> _Pareto:
     # Enter or leaving the box, not every keystroke.
     search.submit(draw_pareto, inputs=inputs, outputs=plot, api_visibility="private")
     search.blur(draw_pareto, inputs=inputs, outputs=plot, api_visibility="private")
-    refresh(reload_button.click)
+    refresh(version.input)
+    refresh(reload_button.click, fill=True)
     return _Pareto(inputs, plot, draw_pareto, refresh)

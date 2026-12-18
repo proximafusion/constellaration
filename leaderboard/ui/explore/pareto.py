@@ -358,3 +358,26 @@ def leaderboard_results() -> pd.DataFrame:
     if frame.empty or "problem_type" not in frame.columns:
         return frame
     return latest_evaluations(cast(pd.DataFrame, frame[frame["user"] != "test"]))
+
+
+UNKNOWN_VERSION = "unknown"
+
+
+def _versions(frame: pd.DataFrame) -> pd.Series:
+    """Each row's evaluator version, as the Leaderboard tab shows it."""
+    if "evaluator_version" not in frame.columns:
+        return pd.Series(UNKNOWN_VERSION, index=frame.index)
+    versions = cast(pd.Series, frame["evaluator_version"])
+    return versions.fillna(UNKNOWN_VERSION).astype(str)
+
+
+def filter_versions(frame: pd.DataFrame, versions: list[str] | None) -> pd.DataFrame:
+    """Rows scored on one of `versions`; every row when none are selected."""
+    if not versions:
+        return frame
+    return cast(pd.DataFrame, frame[_versions(frame).isin(versions)])
+
+
+def version_choices(frame: pd.DataFrame, current: str) -> list[str]:
+    """The versions in `frame` plus `current`, newest-looking first."""
+    return sorted(set(_versions(frame)) | {current}, reverse=True)

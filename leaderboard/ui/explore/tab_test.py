@@ -186,3 +186,16 @@ def test_search_box_sits_above_the_plot_and_redraws_on_submit():
     assert search._id < plot._id
     triggers = {t for fn in demo.fns.values() for b, t in fn.targets if b == search._id}
     assert triggers == {"submit", "blur"}
+
+
+def test_pareto_version_defaults_to_current():
+    from version import CONSTELLARATION_VERSION
+
+    with gr.Blocks() as demo:
+        tab.explore_tab()
+    version = next(
+        b
+        for b in demo.blocks.values()
+        if isinstance(b, gr.CheckboxGroup) and b.label == "Version"
+    )
+    assert version.value == [CONSTELLARATION_VERSION]
