@@ -4,7 +4,11 @@ from datetime import datetime
 from typing import BinaryIO
 
 import gradio as gr
-from about import MAX_EVAL_PER_PROBLEM
+from about import (
+    MAX_EVAL_PER_PROBLEM,
+    MAX_NUMBER_OF_MULTI_DESIGN_DESIGNS,
+    too_many_designs,
+)
 from designs import design_sha256
 from evaluation import check_submission
 from parquet_store import requests_hub
@@ -35,6 +39,17 @@ def _read_design(problem_type: str, design_file: BinaryIO) -> str:
     except ValueError as e:
         raise gr.Error(str(e)) from e
     return design_json
+
+
+def sampling_warning(problem_type: str, design_json: str) -> str | None:
+    """The warning for a submission that will be sampled down, or None."""
+    if not too_many_designs(problem_type, design_json):
+        return None
+    n = MAX_NUMBER_OF_MULTI_DESIGN_DESIGNS
+    return (
+        f"This submission lists more than {n} Designs. Only {n} of them will be "
+        "evaluated, sampled evenly over the range of their aspect ratios."
+    )
 
 
 class DuplicateSubmission(Exception):
@@ -108,6 +123,11 @@ def submit_design(
             f"You already submitted this design for {problem_type} "
             "on this leaderboard version."
         ) from e
+    warning = sampling_warning(problem_type, design_json)
+    if warning is not None:
+        gr.Warning(warning)
     if position is None:
-        return "Submitted: evaluating soon."
-    return f"Submitted: position {position} in your queue for {problem_type}."
+        message = "Submitted: evaluating soon."
+    else:
+        message = f"Submitted: position {position} in your queue for {problem_type}."
+    return message if warning is None else f"{message} {warning}"

@@ -196,3 +196,23 @@ def test_place_submission_is_a_plain_function_of_the_snapshot():
     assert position is None
     with pytest.raises(submit.DuplicateSubmission):
         submit.place_submission(files, "geometrical", "alice", "1.0", design_json)
+
+
+def test_submit_warns_when_mhd_stable_will_be_sampled(hub, tmp_path, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(submit.gr, "Warning", warnings.append)
+    many = "[" + ", ".join(_design_json(i) for i in range(21)) + "]"
+    msg = submit.submit_design(
+        "mhd_stable", _upload(tmp_path, many.encode()), PROFILE, hub
+    )
+    assert len(warnings) == 1
+    assert "Only 20 of them will be evaluated" in warnings[0]
+    assert warnings[0] in msg
+
+
+def test_submit_does_not_warn_for_twenty_designs(hub, tmp_path, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(submit.gr, "Warning", warnings.append)
+    enough = "[" + ", ".join(_design_json(i) for i in range(20)) + "]"
+    submit.submit_design("mhd_stable", _upload(tmp_path, enough.encode()), PROFILE, hub)
+    assert warnings == []

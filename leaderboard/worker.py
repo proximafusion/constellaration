@@ -11,7 +11,7 @@ from typing import Callable
 
 import designs
 from about import MAX_EVAL_PER_PROBLEM
-from evaluation import evaluate_problem
+from evaluation import evaluate_problem, subsample_designs
 from parquet_store import requests_hub
 from queue_hub import Hub, guarded_commit
 from queue_store import (
@@ -159,8 +159,10 @@ def holds_claim(hub: Hub, path: str, claim_id: str) -> bool:
 
 
 def evaluate_record(record: dict, evaluate: Callable = evaluate_problem):
-    design = designs.load_design(record["problem_type"], record["design_sha256"])
-    return evaluate(record["problem_type"], design)
+    """Score a record; over-long multi-design lists are sampled to MAX_DESIGNS."""
+    problem = record["problem_type"]
+    design = designs.load_design(problem, record["design_sha256"])
+    return evaluate(problem, subsample_designs(problem, design))
 
 
 def run_once(

@@ -12,7 +12,7 @@ PROBLEM_TYPES = [
 ]
 FINITE_BETA_PROBLEMS = frozenset({"max_beta", "simple_to_build_finite_beta"})
 MULTI_DESIGN_PROBLEMS = frozenset({"mhd_stable"})
-MAX_DESIGNS = 20
+MAX_NUMBER_OF_MULTI_DESIGN_DESIGNS = 20
 MAX_EVAL_PER_PROBLEM = 5
 TOKEN = os.environ.get("HF_TOKEN")
 CACHE_PATH = os.getenv("HF_HOME", ".")
@@ -33,4 +33,4 @@ def too_many_designs(problem_type: str, design_json: str) -> bool:
         value = json.loads(design_json)
     except (TypeError, ValueError):
         return False
-    return isinstance(value, list) and len(value) > MAX_DESIGNS
+    return isinstance(value, list) and len(value) > MAX_NUMBER_OF_MULTI_DESIGN_DESIGNS

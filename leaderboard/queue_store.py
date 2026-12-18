@@ -6,9 +6,6 @@ from datetime import UTC, datetime
 from functools import partial
 from operator import itemgetter
 
-import designs
-from about import MULTI_DESIGN_PROBLEMS, too_many_designs
-
 QUEUED = "QUEUED"
 PENDING = "PENDING"
 RUNNING = "RUNNING"
@@ -170,17 +167,12 @@ def next_claim(
 def _old_designs(results: list[dict], version: str) -> dict[tuple, dict]:
     """Results scored on another version, by (user, problem, design hash).
 
-    A design submitted more than once is kept once, with its best score. One
-    with more than `MAX_DESIGNS` Designs is left out: it would now be rejected.
+    A design submitted more than once is kept once, with its best score. One with
+    more than `MAX_DESIGNS` Designs is kept: the worker samples it down.
     """
     best: dict[tuple, dict] = {}
     for result in results:
         if result.get("evaluator_version") == version or result["user"] == "test":
-            continue
-        problem = result["problem_type"]
-        if problem in MULTI_DESIGN_PROBLEMS and too_many_designs(
-            problem, designs.load_design(problem, result["design_sha256"])
-        ):
             continue
         key = (result["user"], result["problem_type"], result["design_sha256"])
         if key not in best or result["score"] > best[key]["score"]:

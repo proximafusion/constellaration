@@ -2,7 +2,13 @@ import json
 
 import evaluation
 import pytest
-from evaluation import check_submission, evaluate_problem, load_designs
+from evaluation import (
+    check_submission,
+    evaluate_problem,
+    load_designs,
+    sample_by_aspect_ratio,
+    subsample_designs,
+)
 
 from constellaration import initial_guess, problems
 from constellaration.geometry import surface_rz_fourier
@@ -138,8 +144,47 @@ def test_mhd_stable_accepts_twenty_designs():
     assert len(load_designs("mhd_stable", _raw([VACUUM] * 20))) == 20
 
 
-def test_mhd_stable_rejects_more_than_twenty_designs():
-    with pytest.raises(
-        ValueError, match="^mhd_stable takes at most 20 Designs, got 21"
-    ):
-        load_designs("mhd_stable", _raw([VACUUM] * 21))
+def test_mhd_stable_accepts_more_than_twenty_designs():
+    assert len(load_designs("mhd_stable", _raw([VACUUM] * 21))) == 21
+
+
+def test_sample_by_aspect_ratio_keeps_short_lists():
+    assert sample_by_aspect_ratio(["a", "b"], [2.0, 1.0], n=3) == ["a", "b"]
+
+
+def test_sample_by_aspect_ratio_spreads_over_the_range():
+    ratios = [float(r) for r in range(10, 0, -1)]  # 10, 9, ..., 1
+    values = [f"r{int(r)}" for r in ratios]
+    assert sample_by_aspect_ratio(values, ratios, n=4) == ["r1", "r4", "r7", "r10"]
+
+
+def test_sample_by_aspect_ratio_never_repeats_a_value():
+    ratios = [1.0, 1.0, 1.0, 10.0]
+    sampled = sample_by_aspect_ratio(list("abcd"), ratios, n=3)
+    assert len(set(sampled)) == 3
+    assert "d" in sampled
+
+
+def test_subsample_designs_cuts_mhd_stable_to_max_designs():
+    def design(aspect_ratio):
+        boundary = initial_guess.generate_rotating_ellipse(
+            aspect_ratio=aspect_ratio,
+            elongation=1.5,
+            rotational_transform=0.4,
+            n_field_periods=3,
+        )
+        return {"boundary": json.loads(boundary.model_dump_json())}
+
+    many = [design(4.0 + 0.25 * i) for i in range(25)]
+    sampled = load_designs("mhd_stable", subsample_designs("mhd_stable", _raw(many)))
+    ratios = [surface_rz_fourier.compute_aspect_ratio(d.boundary) for d in sampled]
+    assert len(sampled) == 20
+    assert ratios == sorted(ratios)
+    assert ratios[0] == pytest.approx(4.0, rel=1e-2)
+    assert ratios[-1] == pytest.approx(10.0, rel=1e-2)
+
+
+def test_subsample_designs_leaves_other_input_alone():
+    raw = _raw([VACUUM] * 5)
+    assert subsample_designs("mhd_stable", raw) == raw
+    assert subsample_designs("geometrical", "not json") == "not json"

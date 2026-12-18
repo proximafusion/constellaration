@@ -318,6 +318,7 @@ def gradio_interface() -> gr.Blocks:
                 demo.load(queue_frames, outputs=[evaluation_queue, submission_queue])
 
             with gr.TabItem("✉️ Submit", elem_id="boundary-benchmark-tab-table"):
+                max_designs = about.MAX_NUMBER_OF_MULTI_DESIGN_DESIGNS
                 gr.Markdown(
                     f"""
                 # Design Evaluation Submission
@@ -327,8 +328,11 @@ def gradio_interface() -> gr.Blocks:
                 A submission is a Design:
                 `{{"boundary": {{...}}, "pressure": {{...}}}}`.
                 For `geometrical` and `simple_to_build`, submit one Design without
-                `pressure` (vacuum); for `mhd_stable`, a JSON list of up to
-                {about.MAX_DESIGNS} of them. `max_beta` and
+                `pressure` (vacuum); for `mhd_stable`, a JSON list of them.
+                If an `mhd_stable` list holds more than {max_designs}
+                Designs, they are ordered by aspect ratio and only
+                {max_designs} are evaluated, sampled evenly over the
+                range of aspect ratios. `max_beta` and
                 `simple_to_build_finite_beta` need a `pressure` profile
                 (`IntegratedBernsteinProfile`). See
                 [`problems.py`](https://github.com/proximafusion/constellaration/blob/main/src/constellaration/problems.py).

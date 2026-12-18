@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timedelta
 
 import pytest
-from about import MAX_DESIGNS
+from about import MAX_NUMBER_OF_MULTI_DESIGN_DESIGNS
 from queue_store import (
     BACKFILL,
     FAILED,
@@ -286,13 +286,17 @@ def test_next_backfill_is_not_blocked_by_a_running_record(make_record):
     assert record["design_sha256"] == "a1"
 
 
-def test_next_backfill_skips_mhd_stable_with_too_many_designs(design_store):
+def test_next_backfill_keeps_mhd_stable_with_too_many_designs(design_store):
     many, enough = "many", "enough"
-    design_store[("mhd_stable", many)] = json.dumps([{}] * (MAX_DESIGNS + 1))
-    design_store[("mhd_stable", enough)] = json.dumps([{}] * MAX_DESIGNS)
+    design_store[("mhd_stable", many)] = json.dumps(
+        [{}] * (MAX_NUMBER_OF_MULTI_DESIGN_DESIGNS + 1)
+    )
+    design_store[("mhd_stable", enough)] = json.dumps(
+        [{}] * MAX_NUMBER_OF_MULTI_DESIGN_DESIGNS
+    )
     results = [
         _result("alice", 0.9, many, "2026-01-01T00:00:00", problem="mhd_stable"),
         _result("alice", 0.8, enough, "2026-01-02T00:00:00", problem="mhd_stable"),
         _result("bob", 0.7, many, "2026-01-03T00:00:00"),
     ]
-    assert _backfill_order({}, results) == [enough, many]
+    assert _backfill_order({}, results) == [many, many, enough]
