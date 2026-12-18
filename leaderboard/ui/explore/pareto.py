@@ -172,6 +172,28 @@ def _design_values(row: pd.Series) -> pd.DataFrame:
     return pd.DataFrame(records, columns=pd.Index([LGRADB, "Aspect ratio", VIOLATION]))
 
 
+def entry_value(row: pd.Series, problem: str, metric: str) -> tuple[float, bool]:
+    """One entry's value of `metric`, and whether the entry is feasible.
+
+    For mhd_stable, a per-design metric is the best value over the feasible
+    designs (over all of them if none is feasible).
+    """
+    if problem != "mhd_stable":
+        return _single_values(row, metric), _to_float(row["feasibility"]) <= 0
+    designs = _design_values(row)
+    feasible = designs[VIOLATION] <= 0
+    any_feasible = bool(feasible.any())
+    if metric == SCORE:
+        return _to_float(row["score"]), any_feasible
+    pool = designs[feasible] if any_feasible else designs
+    if len(pool) == 0:
+        return math.nan, any_feasible
+    best = (
+        pool[metric].max() if METRICS[problem][metric].maximize else pool[metric].min()
+    )
+    return _to_float(best), any_feasible
+
+
 def points(frame: pd.DataFrame, problem: str, x: str, y: str) -> pd.DataFrame:
     """One row per plotted point: columns x, y, feasible, user, time."""
     metrics = METRICS[problem]
@@ -180,36 +202,15 @@ def points(frame: pd.DataFrame, problem: str, x: str, y: str) -> pd.DataFrame:
     out = []
     for _, row in rows.iterrows():
         meta = {"user": row.get("user"), "time": row.get("submission_time")}
-        if problem != "mhd_stable":
-            violation = _to_float(row["feasibility"])
-            out.append(
-                {
-                    "x": _single_values(row, x),
-                    "y": _single_values(row, y),
-                    "feasible": violation <= 0,
-                    **meta,
-                }
-            )
-            continue
-        designs = _design_values(row)
-        feasible = designs[VIOLATION] <= 0
-        if per_design:
+        if problem == "mhd_stable" and per_design:
+            designs = _design_values(row)
+            feasible = designs[VIOLATION] <= 0
             for (_, d), f in zip(designs.iterrows(), feasible):
                 out.append({"x": d[x], "y": d[y], "feasible": bool(f), **meta})
             continue
-        any_feasible = bool(feasible.any())
-        pool = designs[feasible] if any_feasible else designs
-        values = {}
-        for name in (x, y):
-            if name == SCORE:
-                values[name] = _to_float(row["score"])
-            elif len(pool) == 0:
-                values[name] = math.nan
-            elif metrics[name].maximize:
-                values[name] = _to_float(pool[name].max())
-            else:
-                values[name] = _to_float(pool[name].min())
-        out.append({"x": values[x], "y": values[y], "feasible": any_feasible, **meta})
+        x_value, feasible = entry_value(row, problem, x)
+        y_value, _ = entry_value(row, problem, y)
+        out.append({"x": x_value, "y": y_value, "feasible": feasible, **meta})
     result = pd.DataFrame(out, columns=pd.Index(["x", "y", "feasible", "user", "time"]))
     return result.dropna(subset=["x", "y"]).reset_index(drop=True)
 
