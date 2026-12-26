@@ -4,8 +4,9 @@ import constellaration.optimization.scipy_minimize_runner as runner
 import constellaration.optimization.settings as optimization_settings
 import constellaration.problems as problems
 import constellaration.utils.seed_util as seed_util
+from constellaration.boozer.boozer import BoozerPresetSettings
 from constellaration.mhd import vmec_settings as vmec_settings_module
-from constellaration.omnigeneity import qi
+from constellaration.omnigeneity import qi_distance
 
 OPTIMIZATION_SETTINGS = optimization_settings.OptimizationSettings(
     max_poloidal_mode=4,
@@ -19,10 +20,11 @@ OPTIMIZATION_SETTINGS = optimization_settings.OptimizationSettings(
         },
     ),
     forward_model_settings=forward_model.ConstellarationSettings(
-        qi_settings=qi.QISettings(),
         vmec_preset_settings=vmec_settings_module.VmecPresetSettings(
             fidelity="low_fidelity",
         ),
+        boozer_preset_settings=BoozerPresetSettings(normalized_toroidal_flux=[1.0]),
+        qi_distance_settings=qi_distance.QIDistanceEvaluationSettings(),
     ),
 )
 

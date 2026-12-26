@@ -165,8 +165,14 @@ def test_evaluate_fits_a_monotone_well_that_preserves_orientation(
     settings = qi_distance.QIDistanceEvaluationSettings.model_validate(
         {
             "midpoint_seeds": ((0.02, -0.01),),
+            "midpoint_modes_shape": (1, 2),
+            "well_modes": 3,
+            "maximum_plane": "both",
             "solve": {
+                "n_alpha": 8,
+                "n_eta": 9,
                 "jacobian_penalty": treatment,
+                "max_residual_evaluations": 200,
                 "max_refinement_evaluations": 0,
             },
         }
@@ -201,6 +207,37 @@ def test_evaluate_fits_a_monotone_well_that_preserves_orientation(
     )
 
 
+def test_fitted_dudt_value_and_gradient(generic_spectrum):
+    spectrum = generic_spectrum
+    settings = qi_distance.QIDistanceEvaluationSettings(
+        solve=qi_distance.QIDistanceSettings(n_alpha=8, n_eta=9),
+        midpoint_modes_shape=(1, 2),
+        midpoint_seeds=((0.02, -0.01),),
+        well_modes=3,
+    )
+    xm, xn = jnp.asarray(spectrum.xm_b), jnp.asarray(spectrum.xn_b)
+    bmnc, iota = jnp.asarray(spectrum.bmnc_b), jnp.asarray(spectrum.iota)
+
+    @jax.jit
+    def objective(bmnc, iota):
+        return qi_distance.fitted_qi_distance(
+            bmnc, iota, xm, xn, _N_FIELD_PERIODS, settings
+        )
+
+    eager = qi_distance.evaluate_qi_distance(spectrum, _N_FIELD_PERIODS, settings)
+    value, grads = jax.value_and_grad(objective, argnums=(0, 1))(bmnc, iota)
+    np.testing.assert_allclose(value, eager.solution.distance, rtol=0, atol=1e-14)
+    direction = jnp.linspace(-0.2, 0.2, bmnc.size)
+    h = 1e-5
+    finite_difference = (
+        objective(bmnc + h * direction, iota + h)
+        - objective(bmnc - h * direction, iota - h)
+    ) / (2 * h)
+    np.testing.assert_allclose(
+        grads[0] @ direction + grads[1], finite_difference, rtol=1e-3, atol=1e-7
+    )
+
+
 @pytest.mark.parametrize(
     ("maximum_plane", "expected"),
     [("period_start", [False]), ("half_period", [True]), ("both", [False, True])],
@@ -213,8 +250,15 @@ def test_evaluation_fits_only_the_selected_planes_of_the_maximum(
     settings = qi_distance.QIDistanceEvaluationSettings.model_validate(
         {
             "midpoint_seeds": ((0.02, -0.01), (-0.01, 0.02)),
+            "midpoint_modes_shape": (1, 2),
+            "well_modes": 3,
             "maximum_plane": maximum_plane,
-            "solve": {"max_refinement_evaluations": 0},
+            "solve": {
+                "n_alpha": 8,
+                "n_eta": 9,
+                "max_residual_evaluations": 200,
+                "max_refinement_evaluations": 0,
+            },
         }
     )
     evaluated = qi_distance.evaluate_qi_distance(
@@ -229,7 +273,13 @@ def test_evaluation_fits_only_the_selected_planes_of_the_maximum(
 def test_default_qi_distance_uses_sampled_dudt(
     generic_spectrum: qi_distance.BoozerSurfaceSpectrum,
 ) -> None:
-    settings = qi_distance.QIDistanceEvaluationSettings(midpoint_seeds=((0.02, -0.01),))
+    settings = qi_distance.QIDistanceEvaluationSettings()
+    assert settings.midpoint_modes_shape == (3, 11)
+    assert settings.midpoint_seeds == ((0.0, 0.02),)
+    assert settings.well_modes == 12
+    assert settings.maximum_plane == "period_start"
+    assert (settings.solve.n_alpha, settings.solve.n_eta) == (16, 32)
+    assert settings.solve.max_residual_evaluations == 1000
     assert settings.solve.jacobian_penalty == "constraint"
     assert not settings.solve.resolve_boozer_poloidal_modes
     result = qi_distance.evaluate_qi_distance(
@@ -282,7 +332,9 @@ def test_evaluate_prefers_the_best_converged_orientation_preserving_seed(
     evaluation = qi_distance.evaluate_qi_distance(
         generic_spectrum,
         _N_FIELD_PERIODS,
-        qi_distance.QIDistanceEvaluationSettings(midpoint_seeds=((0.01,), (-0.01,))),
+        qi_distance.QIDistanceEvaluationSettings(
+            midpoint_seeds=((0.01,), (-0.01,)), maximum_plane="both"
+        ),
     )
     assert evaluation.solution is best
     assert len(evaluation.seed_runs) == 4

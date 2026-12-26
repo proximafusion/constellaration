@@ -1,9 +1,10 @@
 """Optimize a maximum-beta QI stellarator with the augmented Lagrangian method."""
 
 from constellaration import forward_model, initial_guess, problems
+from constellaration.boozer.boozer import BoozerPresetSettings
 from constellaration.mhd import pressure_profile
 from constellaration.mhd import vmec_settings as vmec_settings_module
-from constellaration.omnigeneity import qi
+from constellaration.omnigeneity import qi_distance
 from constellaration.optimization import augmented_lagrangian as al
 from constellaration.optimization import augmented_lagrangian_runner as runner
 from constellaration.optimization import settings as optimization_settings
@@ -30,11 +31,12 @@ OPTIMIZATION_SETTINGS = optimization_settings.OptimizationSettings(
         augmented_lagrangian_settings=al.AugmentedLagrangianSettings(),
     ),
     forward_model_settings=forward_model.ConstellarationSettings(
-        qi_settings=qi.QISettings(),
         vmec_preset_settings=vmec_settings_module.VmecPresetSettings(
             fidelity="very_low_fidelity",
         ),
         turbulent_settings=None,
+        boozer_preset_settings=BoozerPresetSettings(normalized_toroidal_flux=[1.0]),
+        qi_distance_settings=qi_distance.QIDistanceEvaluationSettings(),
     ),
 )
 

@@ -236,7 +236,7 @@ def _to_Y_constraints(
             [
                 problem._aspect_ratio_upper_bound,
                 problem._edge_rotational_transform_over_n_field_periods_lower_bound,
-                problem._log10_qi_upper_bound,
+                np.log10(problem._dudt_qi_upper_bound),
                 problem._edge_magnetic_mirror_ratio_upper_bound,
                 problem._max_elongation_upper_bound,
             ]

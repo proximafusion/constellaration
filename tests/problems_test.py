@@ -35,10 +35,10 @@ def test_simple_to_build_problem_is_feasible() -> None:
     feasible_metrics = _get_test_metrics()
     assert problem.is_feasible(feasible_metrics)
 
-    still_feasible_metrics = feasible_metrics.model_copy(
-        update=dict(qi=1e-4 + 0.9 * 1e-6)
+    assert problem.is_feasible(feasible_metrics.model_copy(update={"qi_dudt": 1e-5}))
+    assert not problem.is_feasible(
+        feasible_metrics.model_copy(update={"qi_dudt": 1.001e-5})
     )
-    assert problem.is_feasible(still_feasible_metrics)
 
     not_feasible_metrics = feasible_metrics.model_copy(update=dict(aspect_ratio=11.0))
     assert not problem.is_feasible(not_feasible_metrics)
@@ -126,11 +126,10 @@ def test_mhd_stable_medium_admits_relaxed_iota_and_negative_vacuum_well() -> Non
     assert problems.MHDStableQIStellaratorMedium().is_feasible(metrics)
 
 
-def test_mhd_stable_loose_admits_relaxed_qi_mirror_flux_and_vacuum_well() -> None:
+def test_mhd_stable_loose_admits_relaxed_mirror_flux_and_vacuum_well() -> None:
     metrics = _get_test_metrics().model_copy(
         update=dict(
             edge_rotational_transform_over_n_field_periods=0.16,
-            qi=10 ** (-3.05),
             edge_magnetic_mirror_ratio=0.28,
             flux_compression_in_regions_of_bad_curvature=1.05,
             vacuum_well=-0.04,
@@ -145,7 +144,7 @@ def test_mhd_stable_tight_unchanged_after_adding_medium_and_loose() -> None:
     # Sanity check that the leaderboard-facing class still exposes the same defaults.
     tight = problems.MHDStableQIStellarator()
     assert tight._edge_rotational_transform_over_n_field_periods_lower_bound == 0.25
-    assert tight._log10_qi_upper_bound == -3.5
+    assert tight._dudt_qi_upper_bound == 1e-5
     assert tight._edge_magnetic_mirror_ratio_upper_bound == 0.25
     assert tight._flux_compression_in_regions_of_bad_curvature_upper_bound == 0.9
     assert tight._vacuum_well_lower_bound == 0.0
@@ -160,7 +159,7 @@ def _get_test_metrics() -> forward_model.ConstellarationMetrics:
         average_triangularity=-0.6,
         edge_rotational_transform_over_n_field_periods=0.3,
         max_elongation=4.0,
-        qi=1e-5,
+        qi_dudt=1e-5,
         edge_magnetic_mirror_ratio=0.1,
         flux_compression_in_regions_of_bad_curvature=0.8,
         vacuum_well=0.1,

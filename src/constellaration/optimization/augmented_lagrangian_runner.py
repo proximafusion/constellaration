@@ -17,11 +17,13 @@ import constellaration.geometry.surface_rz_fourier as rz_fourier
 import constellaration.optimization.augmented_lagrangian as al
 import constellaration.optimization.settings as optimization_settings
 from constellaration import differentiable_forward_model, forward_model, problems
+from constellaration.boozer.boozer import BoozerPresetSettings
 from constellaration.mhd import (
     ideal_mhd_parameters_utils,
     pressure_profile,
     vmec_settings,
 )
+from constellaration.omnigeneity import qi_distance
 from constellaration.utils import pytree
 
 NAN_TO_HIGH_VALUE = 10.0
@@ -127,6 +129,16 @@ def objective_constraints(
         ):
             return _finite_beta_objective_constraints(design, problem, settings)
 
+        if problem._does_it_require_qi:
+            settings = settings.model_copy(
+                update={
+                    "boozer_preset_settings": BoozerPresetSettings(
+                        normalized_toroidal_flux=[1.0]
+                    ),
+                    "qi_settings": None,
+                    "qi_distance_settings": qi_distance.QIDistanceEvaluationSettings(),
+                }
+            )
         metrics = None
         try:
             metrics = forward_model.forward_model(
@@ -220,11 +232,6 @@ def _run(
     )
     if finite_beta and design.pressure is None:
         raise ValueError("finite-beta problems require a design with pressure")
-    if finite_beta and (
-        settings.forward_model_settings.qi_settings is None
-        or settings.forward_model_settings.boozer_preset_settings is None
-    ):
-        raise ValueError("QI and Boozer settings are required")
 
     boundary = rz_fourier.set_max_mode_numbers(
         surface=design.boundary,
@@ -359,6 +366,16 @@ def _make_lbfgsb_evaluators(
 ) -> tuple[_Evaluate, _Subproblem]:
     if isinstance(problem, problems._FiniteBetaQIStellarator):
         settings = problem._with_required_metrics(settings)
+    elif problem._does_it_require_qi:
+        settings = settings.model_copy(
+            update={
+                "boozer_preset_settings": BoozerPresetSettings(
+                    normalized_toroidal_flux=[1.0]
+                ),
+                "qi_settings": None,
+                "qi_distance_settings": qi_distance.QIDistanceEvaluationSettings(),
+            }
+        )
     if not isinstance(
         problem,
         (
@@ -368,10 +385,6 @@ def _make_lbfgsb_evaluators(
         ),
     ):
         raise ValueError("Problem not supported")
-    if problem._does_it_require_qi and (
-        settings.qi_settings is None or settings.boozer_preset_settings is None
-    ):
-        raise ValueError("This problem requires QI and Boozer settings")
     if (
         isinstance(problem, problems.MHDStableQIStellarator)
         and settings.turbulent_settings is None

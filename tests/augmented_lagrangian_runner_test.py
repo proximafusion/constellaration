@@ -14,7 +14,7 @@ from constellaration.mhd import (
     pressure_profile,
     vmec_settings,
 )
-from constellaration.omnigeneity import qi
+from constellaration.omnigeneity import qi, qi_distance
 from constellaration.optimization import augmented_lagrangian as al
 from constellaration.optimization import augmented_lagrangian_runner as runner
 from constellaration.optimization import settings as optimization_settings
@@ -34,6 +34,7 @@ def metrics():
         vacuum_well=0.1,
         minimum_normalized_magnetic_gradient_scale_length=2,
         qi=1e-5,
+        qi_dudt=1e-5,
         normalized_mercier_profile=(0.01,) * 19,
         mean_nemov_gamma_c=0.005,
         volume_averaged_beta=0.03,
@@ -111,7 +112,12 @@ def test_joint_al_runner(
     to_mhd_parameters = ideal_mhd_parameters_utils.design_to_ideal_mhd_parameters
 
     def evaluate(boundary, ideal_mhd_parameters, settings):
-        assert settings is not None
+        assert settings.qi_settings is None
+        assert (
+            settings.qi_distance_settings
+            == qi_distance.QIDistanceEvaluationSettings()
+        )
+        assert settings.boozer_preset_settings.normalized_toroidal_flux == [1.0]
         assert ideal_mhd_parameters.toroidal_current.coefficients == [0.0]
         calls.append((boundary, ideal_mhd_parameters))
         if len(calls) == 2:
@@ -393,10 +399,3 @@ def test_finite_beta_input_validation(boundary, settings):
     problem = problems.MaximumBetaQIStellarator()
     with pytest.raises(ValueError, match="design with pressure"):
         runner.run(problems.Design(boundary=boundary), settings, problem)
-    candidate = problems.Design(
-        boundary=boundary,
-        pressure=pressure_profile.IntegratedBernsteinProfile(axis_pressure=1000),
-    )
-    settings.forward_model_settings.qi_settings = None
-    with pytest.raises(ValueError, match="QI and Boozer"):
-        runner.run(candidate, settings, problem)

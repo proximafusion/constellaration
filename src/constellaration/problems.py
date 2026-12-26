@@ -10,19 +10,40 @@ from pydantic import PositiveFloat
 from pymoo.indicators import hv
 
 from constellaration import forward_model
+from constellaration.boozer.boozer import BoozerPresetSettings
 from constellaration.geometry import surface_rz_fourier
-from constellaration.mhd import ideal_mhd_parameters_utils, pressure_profile
-from constellaration.omnigeneity import gamma_c
+from constellaration.mhd import (
+    ideal_mhd_parameters_utils,
+    pressure_profile,
+    vmec_settings,
+)
+from constellaration.omnigeneity import gamma_c, qi_distance
 from constellaration.utils import pytree
 
 _DEFAULT_RELATIVE_TOLERANCE = 1e-2
 
 
+def _dudt_qi_residual(qi_value, upper_bound, xp):
+    if qi_value is None:
+        return xp.inf
+    q = xp.asarray(qi_value, dtype=float)
+    scaled = q / upper_bound
+    residual = xp.log10(xp.maximum(scaled, xp.finfo(q.dtype).tiny))
+    return xp.where(xp.isfinite(q) & (q >= 0), residual, xp.inf)
+
+
 class _Problem(abc.ABC):
     _does_it_require_qi: bool
+    _dudt_qi_upper_bound: float
+
+    def _meets_dudt_bound(self, metrics: forward_model.ConstellarationMetrics) -> bool:
+        q = metrics.qi_dudt
+        return q is not None and 0 <= q <= self._dudt_qi_upper_bound
 
     def is_feasible(self, metrics: forward_model.ConstellarationMetrics) -> bool:
         """Checks if the design is feasible based on the constraints."""
+        if self._does_it_require_qi and not self._meets_dudt_bound(metrics):
+            return False
         normalized_constraint_violations = self._normalized_constraint_violations(
             metrics
         )
@@ -68,7 +89,13 @@ class SingleObjectiveProblem(_Problem):
             boundary, canonicalize_toroidal_origin=True
         )
         if self._does_it_require_qi:
-            settings = forward_model.ConstellarationSettings.default_high_fidelity()
+            settings = forward_model.ConstellarationSettings(
+                vmec_preset_settings=vmec_settings.VmecPresetSettings(
+                    fidelity="high_fidelity"
+                ),
+                boozer_preset_settings=BoozerPresetSettings(normalized_toroidal_flux=[1.0]),
+                qi_distance_settings=qi_distance.QIDistanceEvaluationSettings(),
+            )
         else:
             settings = (
                 forward_model.ConstellarationSettings.default_high_fidelity_skip_qi()
@@ -212,10 +239,9 @@ class SimpleToBuildQIStellarator(SingleObjectiveProblem, pydantic.BaseModel):
         2. Edge rotational transform per field period is above the lower bound.
             Rotational transform describes the winding of magnetic field lines around
             the plasma edge per field period.
-        3. log10(qi residual) <= log10_qi_upper_bound. QI ensures good properties in
-            terms of confinement of fusion-born energetic particles, neoclassical
-            transport,
-            and reduction of bootstrap current.
+        3. Fitted Dudt QI distance on the outermost Boozer surface <= 1e-5.
+            QI benefits energetic-particle confinement, neoclassical transport,
+            and bootstrap-current reduction.
         4. Edge magnetic mirror ratio <= edge_magnetic_mirror_ratio_upper_bound.
             Magnetic mirror ratio controls the variation in field strength at the
             plasma boundary.
@@ -231,7 +257,7 @@ class SimpleToBuildQIStellarator(SingleObjectiveProblem, pydantic.BaseModel):
         aspect_ratio_upper_bound: Max allowed aspect ratio.
         edge_rotational_transform_over_n_field_periods_lower_bound: Minimum
             required edge rotational transform per field period.
-        log10_qi_upper_bound: Max allowed log10 of the QI residual.
+        dudt_qi_upper_bound: Maximum fitted Dudt QI distance.
         edge_magnetic_mirror_ratio_upper_bound: Max allowed edge magnetic mirror ratio.
         max_elongation_upper_bound: Max allowed elongation.
     """
@@ -240,7 +266,7 @@ class SimpleToBuildQIStellarator(SingleObjectiveProblem, pydantic.BaseModel):
 
     _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.25
 
-    _log10_qi_upper_bound: pydantic.NegativeFloat = -4.0
+    _dudt_qi_upper_bound: pydantic.PositiveFloat = 1e-5
 
     _edge_magnetic_mirror_ratio_upper_bound: pydantic.PositiveFloat = 0.2
 
@@ -260,16 +286,12 @@ class SimpleToBuildQIStellarator(SingleObjectiveProblem, pydantic.BaseModel):
         )
 
     def _qi_constraints(self, metrics: forward_model.ConstellarationMetrics, xp):
-        q = metrics.qi
         return xp.stack(
             [
                 metrics.aspect_ratio - self._aspect_ratio_upper_bound,
                 self._edge_rotational_transform_over_n_field_periods_lower_bound
                 - xp.abs(metrics.edge_rotational_transform_over_n_field_periods),
-                xp.log10(xp.maximum(q, xp.finfo(xp.asarray(q, dtype=float).dtype).tiny))
-                - self._log10_qi_upper_bound
-                if q is not None
-                else 1.0,
+                _dudt_qi_residual(metrics.qi_dudt, self._dudt_qi_upper_bound, xp),
                 metrics.edge_magnetic_mirror_ratio
                 - self._edge_magnetic_mirror_ratio_upper_bound,
                 metrics.max_elongation - self._max_elongation_upper_bound,
@@ -281,7 +303,7 @@ class SimpleToBuildQIStellarator(SingleObjectiveProblem, pydantic.BaseModel):
             [
                 self._aspect_ratio_upper_bound,
                 self._edge_rotational_transform_over_n_field_periods_lower_bound,
-                -self._log10_qi_upper_bound,
+                -np.log10(self._dudt_qi_upper_bound),
                 self._edge_magnetic_mirror_ratio_upper_bound,
                 self._max_elongation_upper_bound,
             ]
@@ -303,7 +325,6 @@ class SimpleToBuildQIStellarator(SingleObjectiveProblem, pydantic.BaseModel):
     def _normalized_constraint_violations(
         self, metrics: forward_model.ConstellarationMetrics
     ) -> np.ndarray:
-        assert metrics.qi is not None
         return self._normalized_qi_constraints(metrics, np)
 
 
@@ -339,14 +360,15 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
         self, metrics: forward_model.ConstellarationMetrics
     ) -> tuple[np.ndarray, float, float] | None:
         """Return the QI, Mercier and Nemov Γ_c residuals."""
+        qi_value = metrics.qi_dudt
         required = (
-            metrics.qi,
+            qi_value,
             metrics.mean_nemov_gamma_c,
             metrics.volume_averaged_beta,
         )
         if any(value is None or not np.isfinite(value) for value in required):
             return None
-        assert metrics.qi is not None
+        assert qi_value is not None
         mercier = metrics.normalized_mercier_profile
         if mercier is None or len(mercier) == 0:
             return None
@@ -355,7 +377,7 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
         if not np.all(np.isfinite(mercier)):
             return None
         assert metrics.mean_nemov_gamma_c is not None
-        if metrics.qi < 0 or metrics.mean_nemov_gamma_c < 0:
+        if qi_value < 0 or metrics.mean_nemov_gamma_c < 0:
             return None
 
         legacy, gamma = self._qi_gamma_constraints(metrics, np)
@@ -400,6 +422,11 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
         self, settings: forward_model.ConstellarationSettings
     ) -> forward_model.ConstellarationSettings:
         update: dict[str, object] = {
+            "boozer_preset_settings": BoozerPresetSettings(
+                normalized_toroidal_flux=[1.0]
+            ),
+            "qi_settings": None,
+            "qi_distance_settings": qi_distance.QIDistanceEvaluationSettings(),
             "gamma_c_settings": settings.gamma_c_settings or gamma_c.GammaCSettings(),
         }
         if settings.vmec_settings is None:
@@ -429,7 +456,11 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
                 design
             ),
             settings=self._with_required_metrics(
-                forward_model.ConstellarationSettings.default_high_fidelity()
+                forward_model.ConstellarationSettings(
+                    vmec_preset_settings=vmec_settings.VmecPresetSettings(
+                        fidelity="high_fidelity"
+                    ),
+                )
             ),
         )
         objective, minimize = self.get_objective(metrics)
@@ -447,7 +478,7 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
     Feasibility constraints:
         1. Aspect ratio < 12.
         2. Absolute edge rotational transform per field period >= 0.225.
-        3. QI residual <= 1e-4.
+        3. Fitted Dudt QI distance on the outermost Boozer surface <= 1e-5.
         4. Edge magnetic mirror ratio <= 0.2.
         5. Maximum elongation <= 7.
         6. Conservative soft minimum of the normalized Mercier criterion > 0.
@@ -468,7 +499,7 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
         aspect_ratio_upper_bound: Strict upper bound on aspect ratio.
         edge_rotational_transform_over_n_field_periods_lower_bound: Minimum
             absolute edge rotational transform per field period.
-        log10_qi_upper_bound: Maximum log10 of the QI residual.
+        dudt_qi_upper_bound: Maximum fitted Dudt QI distance.
         edge_magnetic_mirror_ratio_upper_bound: Maximum edge mirror ratio.
         max_elongation_upper_bound: Maximum elongation.
     """
@@ -501,7 +532,11 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
         violations = self._normalized_constraint_violations(metrics)
         aspect, _, _, _, _, mercier, gamma = violations
         return bool(
-            np.all(violations <= 0) and aspect < 0 and mercier < 0 and gamma < 0
+            self._meets_dudt_bound(metrics)
+            and np.all(violations <= 0)
+            and aspect < 0
+            and mercier < 0
+            and gamma < 0
         )
 
     def get_objective(
@@ -523,7 +558,7 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
     Feasibility constraints:
         1. Aspect ratio <= 5.
         2. Absolute edge rotational transform per field period >= 0.225.
-        3. QI residual <= 1e-4.
+        3. Fitted Dudt QI distance on the outermost Boozer surface <= 1e-5.
         4. Edge magnetic mirror ratio <= 0.2.
         5. Maximum elongation <= 7.
         6. Conservative soft minimum of the normalized Mercier criterion > 0.
@@ -547,7 +582,7 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
         aspect_ratio_upper_bound: Maximum aspect ratio.
         edge_rotational_transform_over_n_field_periods_lower_bound: Minimum
             absolute edge rotational transform per field period.
-        log10_qi_upper_bound: Maximum log10 of the QI residual.
+        dudt_qi_upper_bound: Maximum fitted Dudt QI distance.
         edge_magnetic_mirror_ratio_upper_bound: Maximum edge mirror ratio.
         max_elongation_upper_bound: Maximum elongation.
     """
@@ -601,7 +636,12 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
     def is_feasible(self, metrics: forward_model.ConstellarationMetrics) -> bool:
         violations = self._normalized_constraint_violations(metrics)
         _, _, _, _, _, mercier, gamma, _, _, _ = violations
-        return bool(np.all(violations <= 0) and mercier < 0 and gamma < 0)
+        return bool(
+            self._meets_dudt_bound(metrics)
+            and np.all(violations <= 0)
+            and mercier < 0
+            and gamma < 0
+        )
 
 
 class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
@@ -613,9 +653,9 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
             edge_rotational_transform_over_n_field_periods_lower_bound.
             The rotational transform describes the winding of magnetic field lines
             around the plasma edge per field period.
-        2. log10(qi residual) <= log10_qi_upper_bound. QI ensures good properties in
-            terms of confinement of fusion-born energetic particles, neoclassical
-            transport, and reduction of bootstrap current.
+        2. Fitted Dudt QI distance on the outermost Boozer surface <= 1e-5.
+            QI benefits energetic-particle confinement, neoclassical transport,
+            and bootstrap-current reduction.
         3. Edge magnetic mirror ratio <= edge_magnetic_mirror_ratio_upper_bound.
             Magnetic mirror ratio controls the variation in field strength at the
             plasma boundary.
@@ -634,7 +674,7 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
     Attributes:
         edge_rotational_transform_over_n_field_periods_lower_bound: Minimum
             required edge rotational transform per field period.
-        log10_qi_upper_bound: Max allowed log10 of the QI residual.
+        dudt_qi_upper_bound: Maximum fitted Dudt QI distance.
         edge_magnetic_mirror_ratio_upper_bound: Max allowed edge magnetic mirror ratio.
         flux_compression_in_regions_of_bad_curvature_upper_bound: Max allowed
             flux compression in regions of bad curvature.
@@ -643,7 +683,7 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
 
     _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.25
 
-    _log10_qi_upper_bound: pydantic.NegativeFloat = -3.5
+    _dudt_qi_upper_bound: pydantic.PositiveFloat = 1e-5
 
     _edge_magnetic_mirror_ratio_upper_bound: pydantic.PositiveFloat = 0.25
 
@@ -668,15 +708,7 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
                 metrics.aspect_ratio - self.aspect_ratio_upper_bound,
                 self._edge_rotational_transform_over_n_field_periods_lower_bound
                 - jnp.abs(metrics.edge_rotational_transform_over_n_field_periods),
-                jnp.log10(
-                    jnp.maximum(
-                        metrics.qi,
-                        jnp.finfo(jnp.asarray(metrics.qi, dtype=float).dtype).tiny,
-                    )
-                )
-                - self._log10_qi_upper_bound
-                if metrics.qi is not None
-                else 1.0,
+                _dudt_qi_residual(metrics.qi_dudt, self._dudt_qi_upper_bound, jnp),
                 metrics.edge_magnetic_mirror_ratio
                 - self._edge_magnetic_mirror_ratio_upper_bound,
                 metrics.flux_compression_in_regions_of_bad_curvature
@@ -697,7 +729,13 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
             boundary = surface_rz_fourier.to_standard_orientation(
                 boundary, canonicalize_toroidal_origin=True
             )
-            setting = forward_model.ConstellarationSettings.default_high_fidelity()
+            setting = forward_model.ConstellarationSettings(
+                vmec_preset_settings=vmec_settings.VmecPresetSettings(
+                    fidelity="high_fidelity"
+                ),
+                boozer_preset_settings=BoozerPresetSettings(normalized_toroidal_flux=[1.0]),
+                qi_distance_settings=qi_distance.QIDistanceEvaluationSettings(),
+            )
             m = forward_model.forward_model(
                 boundary=boundary,
                 settings=setting,
@@ -751,13 +789,12 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
     def _normalized_constraint_violations(
         self, metrics: forward_model.ConstellarationMetrics
     ) -> np.ndarray:
-        assert metrics.qi is not None
         assert metrics.flux_compression_in_regions_of_bad_curvature is not None
         constraint_violations = np.array(
             [
                 self._edge_rotational_transform_over_n_field_periods_lower_bound
                 - np.abs(metrics.edge_rotational_transform_over_n_field_periods),
-                np.log10(metrics.qi) - self._log10_qi_upper_bound,
+                _dudt_qi_residual(metrics.qi_dudt, self._dudt_qi_upper_bound, np),
                 metrics.edge_magnetic_mirror_ratio
                 - self._edge_magnetic_mirror_ratio_upper_bound,
                 metrics.flux_compression_in_regions_of_bad_curvature
@@ -768,7 +805,7 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
         constraint_targets = np.array(
             [
                 self._edge_rotational_transform_over_n_field_periods_lower_bound,
-                self._log10_qi_upper_bound,
+                np.log10(self._dudt_qi_upper_bound),
                 self._edge_magnetic_mirror_ratio_upper_bound,
                 self._flux_compression_in_regions_of_bad_curvature_upper_bound,
                 np.maximum(1e-1, self._vacuum_well_lower_bound),
@@ -782,15 +819,13 @@ class MHDStableQIStellaratorMedium(MHDStableQIStellarator):
 
     Constraint bounds (1% tolerance applied as in the parent class):
         * Edge rotational transform / NFP >= 0.20
-        * log10(QI residuals) <= -3.5
+        * Dudt QI distance on the outermost Boozer surface <= 1e-5 (no tolerance)
         * Edge magnetic mirror ratio <= 0.25
         * Flux compression in regions of bad curvature <= 0.9
         * Vacuum well >= -0.025
     """
 
     _edge_rotational_transform_over_n_field_periods_lower_bound: float = 0.20
-
-    _log10_qi_upper_bound: float = -3.5
 
     _edge_magnetic_mirror_ratio_upper_bound: float = 0.25
 
@@ -804,15 +839,13 @@ class MHDStableQIStellaratorLoose(MHDStableQIStellarator):
 
     Constraint bounds (1% tolerance applied as in the parent class):
         * Edge rotational transform / NFP >= 0.15
-        * log10(QI residuals) <= -3.0
+        * Dudt QI distance on the outermost Boozer surface <= 1e-5 (no tolerance)
         * Edge magnetic mirror ratio <= 0.30
         * Flux compression in regions of bad curvature <= 1.1
         * Vacuum well >= -0.05
     """
 
     _edge_rotational_transform_over_n_field_periods_lower_bound: float = 0.15
-
-    _log10_qi_upper_bound: float = -3.0
 
     _edge_magnetic_mirror_ratio_upper_bound: float = 0.30
 

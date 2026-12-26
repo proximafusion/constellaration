@@ -18,7 +18,10 @@ import numpy as np
 from pymoo.indicators import hv
 
 from constellaration import forward_model, problems
+from constellaration.boozer.boozer import BoozerPresetSettings
 from constellaration.geometry import surface_rz_fourier
+from constellaration.mhd.vmec_settings import VmecPresetSettings
+from constellaration.omnigeneity import qi_distance
 
 TightnessLevel = Literal["tight", "medium", "loose"]
 
@@ -55,7 +58,11 @@ def problem_for_tightness_level(
 def _compute_metrics(
     boundaries: list[surface_rz_fourier.SurfaceRZFourier],
 ) -> list[forward_model.ConstellarationMetrics]:
-    settings = forward_model.ConstellarationSettings.default_high_fidelity()
+    settings = forward_model.ConstellarationSettings(
+        vmec_preset_settings=VmecPresetSettings(fidelity="high_fidelity"),
+        boozer_preset_settings=BoozerPresetSettings(normalized_toroidal_flux=[1.0]),
+        qi_distance_settings=qi_distance.QIDistanceEvaluationSettings(),
+    )
     out: list[forward_model.ConstellarationMetrics] = []
     for boundary in boundaries:
         boundary = surface_rz_fourier.to_standard_orientation(
