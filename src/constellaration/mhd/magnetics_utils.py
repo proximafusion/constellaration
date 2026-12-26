@@ -42,6 +42,41 @@ def normalized_mercier_profile(equilibrium: vmec_utils.VmecppWOut) -> jax.Array:
     return jnp.asarray(equilibrium.DMerc)[1:-1] * equilibrium.phi[-1] ** 2
 
 
+def filter_isolated_mercier_dips(profile: jax.Array) -> jax.Array:
+    """Smoothly replace isolated negative samples in a normalized Mercier profile.
+
+    If the center is at most ``-margin`` and both neighbors are at least
+    ``margin``, its replacement is the mean of the neighbors: the original
+    center has zero weight. The quintic gates transition smoothly over the
+    margin and do not activate for nonnegative centers or nonpositive neighbors.
+    All updates use the original profile. Endpoints and nonfinite samples are
+    preserved, and a nonfinite neighbor prevents replacement.
+
+    The margin is fixed at 1e-3 in normalized Mercier units. The filter is
+    JIT-compatible and twice continuously differentiable in the finite
+    profile. It is a heuristic, not a Mercier stability certificate.
+    """
+    margin = 1e-3
+    profile = jnp.asarray(profile)
+    if profile.ndim != 1:
+        raise ValueError("Expected a one-dimensional Mercier profile.")
+    if profile.size < 3:
+        return profile
+
+    def gate(values: jax.Array) -> jax.Array:
+        t = jnp.clip(values, 0, margin) / margin
+        return t**3 * (10 + t * (-15 + 6 * t))
+
+    finite = jnp.isfinite(profile)
+    values = jnp.where(finite, profile, 0.0)
+    left, center, right = values[:-2], values[1:-1], values[2:]
+    weight = gate(-center) * gate(left) * gate(right)
+    filtered = (1 - weight) * center + weight * (0.5 * left + 0.5 * right)
+    return jnp.concatenate(
+        (profile[:1], jnp.where(finite[1:-1], filtered, profile[1:-1]), profile[-1:])
+    )
+
+
 def mercier_soft_minimum(values: jax.Array, temperature: float) -> jax.Array | None:
     if not np.isfinite(temperature) or temperature <= 0:
         raise ValueError("temperature must be finite and positive")

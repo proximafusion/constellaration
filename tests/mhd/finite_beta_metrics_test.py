@@ -45,6 +45,32 @@ def test_mercier_softmin():
         magnetics_utils.minimum_normalized_mercier_criterion(equilibrium, 0)
 
 
+def test_filter_isolated_mercier_dips_preserves_adjacent_dips_and_nonfinite():
+    profile = jnp.array([-2.0, 3.0, -100.0, 5.0, -4.0, -3.0, 2.0, -1.0, np.nan, -2.0])
+    expected = np.asarray(profile).copy()
+    expected[2] = 4.0
+    filt = jax.jit(magnetics_utils.filter_isolated_mercier_dips)
+    np.testing.assert_array_equal(filt(profile), expected)
+    np.testing.assert_array_equal(filt(profile[:2]), profile[:2])
+    with pytest.raises(ValueError, match="one-dimensional"):
+        magnetics_utils.filter_isolated_mercier_dips(profile[None, :])
+
+
+@vmecpp.enable_x64(True)
+def test_filter_isolated_mercier_dips_has_smooth_gate_and_zero_center_gradient():
+    def filtered_center(center):
+        profile = jnp.stack((0.002, center, 0.004))
+        return magnetics_utils.filter_isolated_mercier_dips(profile)[1]
+
+    derivative = jax.jit(jax.grad(filtered_center))
+    for center, value, slope in [(-0.002, 0.003, 0), (-0.001, 0.003, 0), (0, 0, 1)]:
+        assert filtered_center(center) == pytest.approx(value)
+        assert derivative(float(center)) == pytest.approx(slope)
+    center, h = -0.0004, 1e-8
+    fd = (filtered_center(center + h) - filtered_center(center - h)) / (2 * h)
+    assert float(derivative(center)) == pytest.approx(float(fd), rel=1e-7)
+
+
 def test_beta_peaking_factor():
     equilibrium = vmec_utils.VmecppWOut.model_construct(
         betatotal=0.03, beta_vol=np.array([0.0, 0.09, 0.07])
