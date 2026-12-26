@@ -286,6 +286,7 @@ def test_evaluators_standardize_equivalent_boundaries(
     )
     assert model.call_count == 2
     for call in model.call_args_list:
+        assert call.kwargs["settings"].magnetic_mirror_temperature == 0.0
         actual = call.args[0] if call.args else call.kwargs["boundary"]
         np.testing.assert_array_equal(actual.r_cos, expected.r_cos)
         np.testing.assert_array_equal(actual.z_sin, expected.z_sin)
@@ -310,6 +311,7 @@ def test_scoring_helpers_standardize_boundaries(
     assert results[0] == results[1]
     assert model.call_count == 2
     for call in model.call_args_list:
+        assert call.kwargs["settings"].magnetic_mirror_temperature == 0.0
         actual = call.kwargs["boundary"]
         np.testing.assert_array_equal(actual.r_cos, equivalent_boundaries[0].r_cos)
         np.testing.assert_array_equal(actual.z_sin, equivalent_boundaries[0].z_sin)

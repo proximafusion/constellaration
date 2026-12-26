@@ -202,6 +202,8 @@ def test_reference_metrics(name: str) -> None:
     wout = vmec_utils.vmecppwout_from_wout(
         vmec_utils.VmecppWOut.from_wout_file(root / "wout.nc")
     )
+    assert settings.magnetic_mirror_temperature == 1e-3
+    settings.magnetic_mirror_temperature = 0.0
     actual = forward_model.metrics_from_equilibrium(wout, settings)
     actual_values, expected_values = actual.model_dump(), expected.model_dump()
     # Legacy fixtures only stored the reduced Mercier metric.
@@ -226,14 +228,6 @@ def test_reference_metrics(name: str) -> None:
     # Continuous section quadrature replaces the legacy polygon fit.
     key = "max_elongation"
     assert actual_values.pop(key) == pytest.approx(expected_values.pop(key), rel=0.045)
-    # Log-mean-exp extrema approximate the legacy sampled extrema from inside.
-    for key in (
-        "axis_magnetic_mirror_ratio",
-        "edge_magnetic_mirror_ratio",
-    ):
-        assert actual_values.pop(key) == pytest.approx(
-            expected_values.pop(key), abs=1e-3
-        )
     # Smooth bounce crossings and nested shuffling replace the hard QI contours.
     key = "qi"
     assert actual_values.pop(key) == pytest.approx(expected_values.pop(key), rel=0.004)
