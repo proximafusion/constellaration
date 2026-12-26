@@ -4,6 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pydantic
+from vmecpp import enable_x64
 
 from constellaration.boozer import boozer as boozer_module
 from constellaration.geometry import surface_rz_fourier, surface_utils
@@ -14,29 +15,6 @@ from constellaration.mhd import vmec_settings as vmec_settings_module
 from constellaration.mhd import vmec_utils
 from constellaration.omnigeneity import gamma_c, qi, qi_distance
 from constellaration.utils import pytree
-
-_BENCHMARK_QI_DISTANCE_SEEDS = ((0.0, 2e-2),)
-_BENCHMARK_QI_DISTANCE_PROFILE_MODES = 12
-BENCHMARK_QI_DISTANCE_SETTINGS = qi_distance.QIDistanceEvaluationSettings(
-    solve=qi_distance.QIDistanceSettings(
-        n_alpha=16,
-        n_eta=32,
-        max_residual_evaluations=1000,
-        jacobian_penalty="constraint",
-    ),
-    midpoint_modes_shape=(3, 11),
-    midpoint_seeds=_BENCHMARK_QI_DISTANCE_SEEDS,
-    well_modes=_BENCHMARK_QI_DISTANCE_PROFILE_MODES,
-    maximum_plane="period_start",
-)
-"""The Dudt QI distance whose edge values were correlated with NEO's epsilon effective
-on 200 dataset equilibria: 3 x 11 midpoint modes, 12 well-spline increments and the
-field scale, fitted on a 16 x 32 grid with sampled Jacobian constraints. One SLSQP
-fit from one seed with the maximum at the start of the field period, where
-ConStellaration boundaries place it. On those 200 equilibria, this seed came within
-0.1% of the best of eight seeds in 196 and within 1% in all, and only 2 fitted better
-with the maximum half a period later."""
-
 
 @pytree.register_pydantic_data
 class ConstellarationMetrics(pydantic.BaseModel):
@@ -126,8 +104,8 @@ class ConstellarationSettings(pydantic.BaseModel):
     """Enable the Goodman QI residual. Requires a Boozer preset."""
 
     qi_distance_settings: qi_distance.QIDistanceEvaluationSettings | None = None
-    """Enable the SciPy QI distance fit for reporting. Requires a Boozer preset. Its
-    `solve` settings also set the residual of given target fields."""
+    """Enable the fitted Dudt QI distance. Requires a Boozer preset. Its `solve`
+    settings also set the residual of given target fields."""
 
     gamma_c_settings: gamma_c.GammaCSettings | None = None
     turbulent_settings: (
@@ -140,7 +118,10 @@ class ConstellarationSettings(pydantic.BaseModel):
 
     @staticmethod
     def default_high_fidelity() -> "ConstellarationSettings":
-        """High-fidelity benchmark settings, including the Goodman QI residual."""
+        """High-fidelity settings with the legacy Goodman QI diagnostic.
+
+        Set `qi_distance_settings` instead for the fitted Dudt distance.
+        """
         return ConstellarationSettings(
             vmec_preset_settings=vmec_settings_module.VmecPresetSettings(
                 fidelity="high_fidelity",
@@ -230,6 +211,19 @@ def metrics_from_equilibrium(
         ValueError: If target fields are given without `qi_distance_settings` and a
             Boozer preset, or not one per Boozer surface.
     """
+    if settings.qi_distance_settings is not None:
+        with enable_x64(True):
+            return _reporting_metrics_from_equilibrium(
+                equilibrium, settings, qi_target_fields
+            )
+    return _reporting_metrics_from_equilibrium(equilibrium, settings, qi_target_fields)
+
+
+def _reporting_metrics_from_equilibrium(
+    equilibrium: vmec_utils.VmecppWOut,
+    settings: ConstellarationSettings,
+    qi_target_fields: list[qi_distance.DudtQIField] | None,
+) -> ConstellarationMetrics:
     spectrum = None
     distance_settings = settings.qi_distance_settings
     if settings.qi_settings is not None or distance_settings is not None:

@@ -10,6 +10,8 @@ import constellaration.forward_model as forward_model
 import constellaration.geometry.surface_rz_fourier as rz_fourier
 import constellaration.optimization.settings as optimization_settings
 import constellaration.problems as problems
+from constellaration.boozer.boozer import BoozerPresetSettings
+from constellaration.omnigeneity import qi_distance
 from constellaration.optimization.slsqp_runner import symmetric_bounds
 from constellaration.utils import pytree
 
@@ -77,40 +79,15 @@ def constraints_fun(
         if metrics is None:
             constraints = jnp.ones(5) * NAN_TO_HIGH_VALUE
         else:
-            constraints = jnp.array(
-                [
-                    metrics.aspect_ratio - problem._aspect_ratio_upper_bound,
-                    problem._edge_rotational_transform_over_n_field_periods_lower_bound
-                    - jnp.abs(metrics.edge_rotational_transform_over_n_field_periods),
-                    jnp.log10(metrics.qi) - problem._log10_qi_upper_bound
-                    if metrics.qi is not None
-                    else 1.0,
-                    metrics.edge_magnetic_mirror_ratio
-                    - problem._edge_magnetic_mirror_ratio_upper_bound,
-                    metrics.max_elongation - problem._max_elongation_upper_bound,
-                ]
-            )
+            constraints = problem._qi_constraints(metrics, jnp)
     elif isinstance(problem, problems.MHDStableQIStellarator):
         if metrics is None:
             constraints = jnp.ones(6) * NAN_TO_HIGH_VALUE
         else:
             assert aspect_ratio_upper_bound is not None
-            constraints = jnp.array(
-                [
-                    metrics.aspect_ratio - aspect_ratio_upper_bound,
-                    problem._edge_rotational_transform_over_n_field_periods_lower_bound
-                    - jnp.abs(metrics.edge_rotational_transform_over_n_field_periods),
-                    jnp.log10(metrics.qi) - problem._log10_qi_upper_bound
-                    if metrics.qi is not None
-                    else 1.0,
-                    metrics.edge_magnetic_mirror_ratio
-                    - problem._edge_magnetic_mirror_ratio_upper_bound,
-                    metrics.flux_compression_in_regions_of_bad_curvature
-                    - problem._flux_compression_in_regions_of_bad_curvature_upper_bound  # noqa: E501
-                    if metrics.flux_compression_in_regions_of_bad_curvature is not None
-                    else 1.0,
-                    100 * problem._vacuum_well_lower_bound - 100 * metrics.vacuum_well,
-                ]
+            _, constraints = problem.alm_objective_constraints(metrics)
+            constraints = constraints.at[0].set(
+                metrics.aspect_ratio - aspect_ratio_upper_bound
             )
     else:
         raise RuntimeError("Problem not supported")
@@ -150,11 +127,22 @@ def run(
 
     x0 = jnp.array(initial_guess) / scale
 
+    model_settings = settings.forward_model_settings
+    if problem._does_it_require_qi:
+        model_settings = model_settings.model_copy(
+            update={
+                "boozer_preset_settings": BoozerPresetSettings(
+                    normalized_toroidal_flux=[1.0]
+                ),
+                "qi_settings": None,
+                "qi_distance_settings": qi_distance.QIDistanceEvaluationSettings(),
+            }
+        )
     fm = functools.partial(
         _forward_model,
         scale=scale,
         unravel_and_unmask_fn=unravel_and_unmask_fn,
-        settings=settings.forward_model_settings,
+        settings=model_settings,
     )
 
     objective = objective_fun(x=x0, forward_model=fm, problem=problem)

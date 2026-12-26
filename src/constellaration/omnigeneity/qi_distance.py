@@ -48,7 +48,6 @@ from constellaration.utils import pytree
 
 _MAXIMUM_RELATIVE_AMPLITUDE = np.nextafter(1.0, 0.0)
 _LOG_TWO = float(np.log(2.0))
-_SHAPE_SEEDS = ((5e-3, -3e-3), (-5e-3, 3e-3), (2e-2, 0.0))
 _MAXIMUM_AT_HALF_PERIOD = {
     "period_start": (False,),
     "half_period": (True,),
@@ -113,13 +112,13 @@ class QIDistanceSettings(pydantic.BaseModel, frozen=True):
     """The residual's grid and hinge, and the solve's budgets; frozen, so that the
     compiled solve can key its cache on it."""
 
-    n_alpha: int = 8
+    n_alpha: int = 16
     """Minimum poloidal nodes for the mismatch. The target map may need more."""
 
     resolve_boozer_poloidal_modes: bool = False
     """Raise the poloidal grid size to resolve the equilibrium's Boozer spectrum."""
 
-    n_eta: int = 9
+    n_eta: int = 32
     """Contour levels per well branch, including the minimum and maximum."""
 
     jacobian_penalty: Literal[
@@ -139,7 +138,7 @@ class QIDistanceSettings(pydantic.BaseModel, frozen=True):
     """The width `w` of the hinge `w softplus((margin - J) / w)`: Danskin's gradient
     needs a smooth residual."""
 
-    max_residual_evaluations: int = 200
+    max_residual_evaluations: int = 1000
     """Initial budget of SLSQP iterations."""
 
     max_refinement_evaluations: int = 800
@@ -525,21 +524,21 @@ class QIDistanceEvaluationSettings(pydantic.BaseModel, frozen=True):
 
     solve: QIDistanceSettings = QIDistanceSettings()
 
-    midpoint_modes_shape: tuple[int, int] = (1, 2)
+    midpoint_modes_shape: tuple[int, int] = (3, 11)
     """The numbers of `eta` and `alpha` harmonics of the midpoint map, the shape of
     `DudtQIField.midpoint_modes`."""
 
-    midpoint_seeds: tuple[tuple[float, ...], ...] = _SHAPE_SEEDS
+    midpoint_seeds: tuple[tuple[float, ...], ...] = ((0.0, 2e-2),)
     """Initial midpoint coefficients in row-major order, padded with zeros."""
 
-    well_modes: int = pydantic.Field(default=3, ge=1)
+    well_modes: int = pydantic.Field(default=12, ge=1)
     """Number of increments between well knots. V1 generation stored 50 increments."""
 
     n_extrema_points: int = 64
     """The square grid of Boozer angles per field period whose `|B|` extrema start the
     joint solve; they do not bound it."""
 
-    maximum_plane: Literal["period_start", "half_period", "both"] = "both"
+    maximum_plane: Literal["period_start", "half_period", "both"] = "period_start"
     """Where the target's `|B|` maximum lies: at the start of the field period, half a
     period later, or the better of the two. A single plane fits half as many seeds
     and keeps the distance smooth where the planes would tie, but scores a field
@@ -657,6 +656,119 @@ def evaluate_qi_distance(
             for solution in solutions
         ],
     )
+
+
+def fitted_qi_distance(
+    bmnc_b: jax.Array,
+    iota: jax.Array,
+    xm_b: jax.Array,
+    xn_b: jax.Array,
+    n_field_periods: int,
+    settings: QIDistanceEvaluationSettings,
+) -> jax.Array:
+    """Refit the Dudt target in a JAX pipeline and differentiate its optimal loss.
+
+    The SciPy fit runs on the host. Its envelope derivative holds the fitted
+    map and well parameters fixed; switches between minima can be nonsmooth.
+    An invalid fit raises rather than substituting a distance or gradient.
+    """
+
+    def evaluate(bmnc, transform, xm, xn, *, derivative=False):
+        spectrum = BoozerSurfaceSpectrum(
+            bmnc_b=np.asarray(bmnc),
+            iota=float(transform),
+            xm_b=np.asarray(xm),
+            xn_b=np.asarray(xn),
+        )
+        solution = evaluate_qi_distance(spectrum, n_field_periods, settings).solution
+        if not (solution.converged and solution.orientation_preserved):
+            raise ValueError("Dudt QI fit did not converge with a positive Jacobian")
+        value = np.asarray(solution.distance, dtype=spectrum.bmnc_b.dtype)
+        if not derivative:
+            return value
+        field = solution.field
+        middle = (field.b_min + field.b_max) / 2
+        amplitude = (field.b_max - field.b_min) / (2 * middle)
+        n_alpha = _fit_n_alpha(settings.solve, field.midpoint_modes.shape[1], xm)
+        grad_b, grad_iota = _dudt_spectrum_gradient(
+            bmnc,
+            transform,
+            xm,
+            xn,
+            field.midpoint_modes,
+            amplitude * field.well_fractions,
+            1 / middle,
+            n_field_periods=n_field_periods,
+            n_alpha=n_alpha,
+            maximum_at_half_period=field.maximum_at_half_period,
+            settings=settings.solve,
+        )
+        return value, np.asarray(grad_b), np.asarray(grad_iota)
+
+    value_spec = jax.ShapeDtypeStruct((), bmnc_b.dtype)
+
+    @jax.custom_jvp
+    def distance(bmnc, transform, xm, xn):
+        return jax.pure_callback(
+            evaluate, value_spec, bmnc, transform, xm, xn, vmap_method="sequential"
+        )
+
+    @distance.defjvp
+    def distance_jvp(primals, tangents):
+        specs = (
+            value_spec,
+            jax.ShapeDtypeStruct(bmnc_b.shape, bmnc_b.dtype),
+            jax.ShapeDtypeStruct((), iota.dtype),
+        )
+        value, grad_b, grad_iota = jax.pure_callback(
+            functools.partial(evaluate, derivative=True),
+            specs,
+            *primals,
+            vmap_method="sequential",
+        )
+        db, diota, _, _ = tangents
+        return value, jnp.vdot(grad_b, db) + grad_iota * diota
+
+    return distance(bmnc_b, iota, xm_b, xn_b)
+
+
+def _dudt_spectrum_loss(
+    bmnc,
+    iota,
+    xm,
+    xn,
+    midpoint,
+    increments,
+    inverse_middle,
+    *,
+    n_field_periods,
+    n_alpha,
+    maximum_at_half_period,
+    settings,
+):
+    residuals = _dudt_residuals(
+        midpoint,
+        increments,
+        inverse_middle,
+        _with_maximum_plane(bmnc, xn, n_field_periods, maximum_at_half_period),
+        xm,
+        xn / n_field_periods,
+        iota / n_field_periods,
+        settings,
+        n_alpha=n_alpha,
+    )
+    return 0.5 * (jnp.sum(residuals.mismatch**2) + jnp.sum(residuals.hinge**2))
+
+
+_dudt_spectrum_gradient = jax.jit(
+    jax.grad(_dudt_spectrum_loss, argnums=(0, 1)),
+    static_argnames=(
+        "n_field_periods",
+        "n_alpha",
+        "maximum_at_half_period",
+        "settings",
+    ),
+)
 
 
 def boozer_field_strength(

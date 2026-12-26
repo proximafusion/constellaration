@@ -316,7 +316,7 @@ def _make_metrics(
         average_triangularity=-0.6,
         edge_rotational_transform_over_n_field_periods=0.30,
         max_elongation=4.0,
-        qi=1e-5,  # log10 = -5, well below -3.5
+        qi_dudt=1e-6,
         edge_magnetic_mirror_ratio=0.1,
         flux_compression_in_regions_of_bad_curvature=0.5,
         vacuum_well=0.1,
