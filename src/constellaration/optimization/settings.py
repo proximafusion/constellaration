@@ -70,6 +70,11 @@ class ScipyMinimizeSettings(pydantic.BaseModel):
     method: str
     """The optimization algorithm to use (e.g., 'COBYQA', 'trust-constr')."""
 
+    bounds_half_width: float | None = pydantic.Field(
+        default=None, gt=0, allow_inf_nan=False
+    )
+    """Symmetric distance from the initial guess in scaled coordinates."""
+
 
 class OptimizationSettings(pydantic.BaseModel):
     """Top-level configuration for the full optimization procedure."""
