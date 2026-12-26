@@ -113,7 +113,7 @@ def test_magnetic_values(name):
         expected["edge_magnetic_mirror_ratio"],
     ]
     np.testing.assert_array_less(actual[:2], hard_mirror)
-    np.testing.assert_allclose(actual[:2], hard_mirror, atol=1e-3, rtol=0)
+    np.testing.assert_allclose(actual[:2], hard_mirror, atol=6e-3, rtol=0)
     interior = np.asarray(equilibrium.DMerc[1:-1]) * float(equilibrium.phi[-1]) ** 2
     mercier = -1e-3 * float(np.asarray(logsumexp(-interior / 1e-3)))
     np.testing.assert_allclose(
@@ -126,7 +126,7 @@ def test_magnetic_values(name):
 def test_mirror_ratio_corrects_for_sample_count(amplitude):
     # The sampled B/mean = 1 + amplitude*cos(phi) has symmetric deviations.
     # Its normalized soft extrema are 1 +/- the log-mean-exp of the deviation.
-    temperature = 1e-4
+    temperature = 1e-3
     phi = np.linspace(0, np.pi, 6)
     expected = temperature * np.log(
         np.exp(amplitude * np.cos(phi) / temperature).mean()

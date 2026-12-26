@@ -112,7 +112,7 @@ def vacuum_well(
 
 def magnetic_mirror_ratio(
     equilibrium: vmec_utils.VmecppWOut,
-    temperature: float = 1e-4,
+    temperature: float = 1e-3,
 ) -> radial_profile.InterpolatedRadialProfile:
     """Mirror ratio (max - min) / (max + min) of |B| on the full grid, including the
     axis and edge.

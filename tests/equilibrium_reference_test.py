@@ -232,7 +232,7 @@ def test_reference_metrics(name: str) -> None:
         "edge_magnetic_mirror_ratio",
     ):
         assert actual_values.pop(key) == pytest.approx(
-            expected_values.pop(key), abs=1e-3
+            expected_values.pop(key), abs=6e-3
         )
     # Smooth bounce crossings and nested shuffling replace the hard QI contours.
     key = "qi"
