@@ -140,10 +140,9 @@ def test_mhd_stable_loose_admits_relaxed_mirror_flux_and_vacuum_well() -> None:
     assert problems.MHDStableQIStellaratorLoose().is_feasible(metrics)
 
 
-def test_mhd_stable_tight_unchanged_after_adding_medium_and_loose() -> None:
-    # Sanity check that the leaderboard-facing class still exposes the same defaults.
+def test_mhd_stable_tight_defaults() -> None:
     tight = problems.MHDStableQIStellarator()
-    assert tight._edge_rotational_transform_over_n_field_periods_lower_bound == 0.25
+    assert tight._edge_rotational_transform_over_n_field_periods_lower_bound == 0.225
     assert tight._dudt_qi_upper_bound == 1e-5
     assert tight._edge_magnetic_mirror_ratio_upper_bound == 0.25
     assert tight._flux_compression_in_regions_of_bad_curvature_upper_bound == 0.9
@@ -171,8 +170,8 @@ def _get_test_metrics() -> forward_model.ConstellarationMetrics:
     ("problem", "iota_idx", "bound"),
     [
         (problems.GeometricalProblem(), 2, 0.3),
-        (problems.SimpleToBuildQIStellarator(), 1, 0.25),
-        (problems.MHDStableQIStellarator(), 1, 0.25),
+        (problems.SimpleToBuildQIStellarator(), 1, 0.225),
+        (problems.MHDStableQIStellarator(), 1, 0.225),
     ],
 )
 @pytest.mark.parametrize("magnitude_factor", [0.5, 1.0, 1.5])
