@@ -264,7 +264,7 @@ class SimpleToBuildQIStellarator(SingleObjectiveProblem, pydantic.BaseModel):
 
     _aspect_ratio_upper_bound: pydantic.PositiveFloat = 10.0
 
-    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.25
+    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.225
 
     _dudt_qi_upper_bound: pydantic.PositiveFloat = 1e-5
 
@@ -346,9 +346,8 @@ class Design(pydantic.BaseModel):
 class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
     """Shared QI and sampled-stability constraints for joint candidates."""
 
-    _max_elongation_upper_bound: pydantic.PositiveFloat = 7.0
+    _edge_magnetic_mirror_ratio_upper_bound: pydantic.PositiveFloat = 0.3
     _gamma_c_upper_bound: pydantic.PositiveFloat = 0.01
-    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.225
 
     n_constraints: ClassVar[int]
 
@@ -479,8 +478,8 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
         1. Aspect ratio < 12.
         2. Absolute edge rotational transform per field period >= 0.225.
         3. Fitted Dudt QI distance on the outermost Boozer surface <= 1e-5.
-        4. Edge magnetic mirror ratio <= 0.2.
-        5. Maximum elongation <= 7.
+        4. Edge magnetic mirror ratio <= 0.3.
+        5. Maximum elongation <= 5.
         6. Conservative soft minimum of the normalized Mercier criterion > 0.
         7. Mean Nemov Γ_c < 0.01 (by default at s = 0.25).
 
@@ -559,8 +558,8 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
         1. Aspect ratio <= 5.
         2. Absolute edge rotational transform per field period >= 0.225.
         3. Fitted Dudt QI distance on the outermost Boozer surface <= 1e-5.
-        4. Edge magnetic mirror ratio <= 0.2.
-        5. Maximum elongation <= 7.
+        4. Edge magnetic mirror ratio <= 0.3.
+        5. Maximum elongation <= 5.
         6. Conservative soft minimum of the normalized Mercier criterion > 0.
         7. Mean Nemov Γ_c < 0.01 (by default at s = 0.25).
         8. VMEC volume-averaged beta >= 0.03.
@@ -681,7 +680,7 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
         vacuum_well_lower_bound: Minimum required vacuum well.
     """
 
-    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.25
+    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.225
 
     _dudt_qi_upper_bound: pydantic.PositiveFloat = 1e-5
 

@@ -72,11 +72,11 @@ def test_maximum_beta_problem(metrics):
     assert problem.get_objective(metrics) == (0.03, False)
     for name, value in [
         ("aspect_ratio", 12),
-        ("edge_magnetic_mirror_ratio", 0.201),
+        ("edge_magnetic_mirror_ratio", 0.301),
         ("edge_magnetic_mirror_ratio", np.nan),
         ("qi_dudt", 1.01e-5),
         ("edge_rotational_transform_over_n_field_periods", 0.224),
-        ("max_elongation", 7.01),
+        ("max_elongation", 5.01),
         ("normalized_mercier_profile", (0.0,)),
         ("mean_nemov_gamma_c", 0.01),
         ("qi_dudt", None),
@@ -99,7 +99,7 @@ def test_maximum_beta_problem(metrics):
     )
     assert problem.is_feasible(unconstrained)
     assert problem.is_feasible(
-        metrics.model_copy(update={"edge_magnetic_mirror_ratio": 0.2})
+        metrics.model_copy(update={"edge_magnetic_mirror_ratio": 0.3})
     )
     for transform in (0.225, -0.225):
         assert problem.is_feasible(
@@ -123,8 +123,8 @@ def test_simple_to_build_finite_beta_problem(metrics):
         ("aspect_ratio", 5.001),
         ("qi_dudt", 1.01e-5),
         ("edge_rotational_transform_over_n_field_periods", 0.224),
-        ("edge_magnetic_mirror_ratio", 0.201),
-        ("max_elongation", 7.01),
+        ("edge_magnetic_mirror_ratio", 0.301),
+        ("max_elongation", 5.01),
         ("normalized_mercier_profile", (0.0,)),
         ("mean_nemov_gamma_c", 0.01),
         ("volume_averaged_beta", 0.02999),
@@ -139,8 +139,8 @@ def test_simple_to_build_finite_beta_problem(metrics):
         ("edge_rotational_transform_over_n_field_periods", -0.225),
         ("beta_peaking_factor", 2.9),
         ("beta_peaking_factor", 3.1),
-        ("max_elongation", 7),
-        ("edge_magnetic_mirror_ratio", 0.2),
+        ("max_elongation", 5),
+        ("edge_magnetic_mirror_ratio", 0.3),
         ("qi_dudt", 1e-5),
     ]:
         assert problem.is_feasible(metrics.model_copy(update={name: value})), name
