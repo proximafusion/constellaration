@@ -9,6 +9,8 @@ import dataclasses
 import logging
 from collections.abc import Callable
 
+import jax
+import jax.numpy as jnp
 import jaxtyping as jt
 import numpy as np
 from scipy import optimize
@@ -43,6 +45,18 @@ class SpectralCondensationSettings:
 
     n_restarts: int = 0
     """Number of optimization restarts from the previous best solution."""
+
+
+def unnormalized_spectral_width(
+    surface: surface_rz_fourier.SurfaceRZFourier,
+    p: int = 4,
+    q: int = 1,
+) -> jax.Array:
+    """Return the numerator of the normalized spectral width."""
+    r, z = jnp.asarray(surface.r_cos), jnp.asarray(surface.z_sin)
+    m = jnp.asarray(surface.poloidal_modes, dtype=jnp.result_type(r, z))
+    weights = m ** (p + q)
+    return jnp.sum(weights * (jnp.square(r) + jnp.square(z)))
 
 
 def spectrally_condense_surface(

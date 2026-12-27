@@ -9,7 +9,7 @@ import numpy as np
 from scipy import optimize
 
 from constellaration import differentiable_forward_model, forward_model, problems
-from constellaration.geometry import surface_rz_fourier
+from constellaration.geometry import spectral_condensation, surface_rz_fourier
 from constellaration.optimization import settings as optimization_settings
 from constellaration.utils import pytree
 
@@ -39,7 +39,7 @@ def run(
     ``objective_constraints`` returns a minimization objective and signed
     inequality residuals, with nonpositive values denoting feasibility.
     SLSQP uses a fixed objective scale targeting an initial magnitude of 1e-2;
-    the returned objective and gradient use the original units.
+    the returned regularized objective and gradient use the original units.
     """
     optimizer = settings.optimizer_settings
     if not isinstance(optimizer, optimization_settings.ScipyMinimizeSettings) or (
@@ -90,9 +90,15 @@ def run(
             }
         )
 
+    width_weight = settings.spectral_width_weight
+
     @jax.jit
     def values(x):
-        objective, constraints = objective_constraints(model(design_at(x)))
+        design = design_at(x)
+        objective, constraints = objective_constraints(model(design))
+        if width_weight:
+            width = spectral_condensation.unnormalized_spectral_width(design.boundary)
+            objective = objective + width_weight * width
         return jnp.concatenate((jnp.atleast_1d(objective), constraints))
 
     @jax.jit
