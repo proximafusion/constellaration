@@ -114,8 +114,7 @@ def test_joint_al_runner(
     def evaluate(boundary, ideal_mhd_parameters, settings):
         assert settings.qi_settings is None
         assert (
-            settings.qi_distance_settings
-            == qi_distance.QIDistanceEvaluationSettings()
+            settings.qi_distance_settings == qi_distance.QIDistanceEvaluationSettings()
         )
         assert settings.boozer_preset_settings.normalized_toroidal_flux == [1.0]
         assert ideal_mhd_parameters.toroidal_current.coefficients == [0.0]

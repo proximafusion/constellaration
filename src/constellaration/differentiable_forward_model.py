@@ -36,8 +36,8 @@ def make_forward_model(
     `evaluate` method for scores with the benchmark's orientation convention.
     Supports the Goodman residual and fitted Dudt QI distance. When
     `qi_distance_settings` is set and no explicit targets are supplied, a host fit
-    provides the Dudt distance and its envelope derivative. With one target per
-    Boozer surface, the model instead differentiates distance to those targets.
+    provides the Dudt distance and its envelope derivative on the last Boozer
+    surface. With a supplied target, the model differentiates its distance instead.
     """
     boundary = reference.boundary
     resolution = settings.vmec_settings
@@ -110,17 +110,16 @@ def make_forward_model(
         if settings.qi_distance_settings is not None and qi_target_fields is None:
             if spectrum is None:
                 raise ValueError("Dudt QI distance requires a Boozer preset")
-            metrics.qi_dudt = sum(
-                qi_distance.fitted_qi_distance(
-                    spectrum.bmnc_b[:, surface],
-                    spectrum.iota[surface],
-                    spectrum.xm_b,
-                    spectrum.xn_b,
-                    template_wout.nfp,
-                    settings.qi_distance_settings,
-                )
-                for surface in range(spectrum.bmnc_b.shape[1])
+            distance = qi_distance.fitted_qi_distance(
+                spectrum.bmnc_b[:, -1],
+                spectrum.iota[-1],
+                spectrum.xm_b,
+                spectrum.xn_b,
+                template_wout.nfp,
+                settings.qi_distance_settings,
             )
+            # Keep the JAX scalar on the tape; reporting converts it to float.
+            return metrics.model_copy(update={"qi_dudt": distance})
         return metrics
 
     return model

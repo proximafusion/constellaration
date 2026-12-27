@@ -12,11 +12,7 @@ from pymoo.indicators import hv
 from constellaration import forward_model
 from constellaration.boozer.boozer import BoozerPresetSettings
 from constellaration.geometry import surface_rz_fourier
-from constellaration.mhd import (
-    ideal_mhd_parameters_utils,
-    pressure_profile,
-    vmec_settings,
-)
+from constellaration.mhd import ideal_mhd_parameters_utils, pressure_profile
 from constellaration.omnigeneity import gamma_c, qi_distance
 from constellaration.utils import pytree
 
@@ -89,13 +85,7 @@ class SingleObjectiveProblem(_Problem):
             boundary, canonicalize_toroidal_origin=True
         )
         if self._does_it_require_qi:
-            settings = forward_model.ConstellarationSettings(
-                vmec_preset_settings=vmec_settings.VmecPresetSettings(
-                    fidelity="high_fidelity"
-                ),
-                boozer_preset_settings=BoozerPresetSettings(normalized_toroidal_flux=[1.0]),
-                qi_distance_settings=qi_distance.QIDistanceEvaluationSettings(),
-            )
+            settings = forward_model.ConstellarationSettings.benchmark_dudt()
         else:
             settings = (
                 forward_model.ConstellarationSettings.default_high_fidelity_skip_qi()
@@ -456,11 +446,7 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
                 design
             ),
             settings=self._with_required_metrics(
-                forward_model.ConstellarationSettings(
-                    vmec_preset_settings=vmec_settings.VmecPresetSettings(
-                        fidelity="high_fidelity"
-                    ),
-                )
+                forward_model.ConstellarationSettings.benchmark_dudt()
             ),
         )
         objective, minimize = self.get_objective(metrics)
@@ -729,13 +715,7 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
             boundary = surface_rz_fourier.to_standard_orientation(
                 boundary, canonicalize_toroidal_origin=True
             )
-            setting = forward_model.ConstellarationSettings(
-                vmec_preset_settings=vmec_settings.VmecPresetSettings(
-                    fidelity="high_fidelity"
-                ),
-                boozer_preset_settings=BoozerPresetSettings(normalized_toroidal_flux=[1.0]),
-                qi_distance_settings=qi_distance.QIDistanceEvaluationSettings(),
-            )
+            setting = forward_model.ConstellarationSettings.benchmark_dudt()
             m = forward_model.forward_model(
                 boundary=boundary,
                 settings=setting,

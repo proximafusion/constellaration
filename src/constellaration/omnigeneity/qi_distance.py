@@ -687,21 +687,24 @@ def fitted_qi_distance(
         if not derivative:
             return value
         field = solution.field
-        middle = (field.b_min + field.b_max) / 2
-        amplitude = (field.b_max - field.b_min) / (2 * middle)
-        n_alpha = _fit_n_alpha(settings.solve, field.midpoint_modes.shape[1], xm)
+        # Reuse the fitted grid: xm is traced inside the compiled gradient.
+        solve = settings.solve
+        if solve.resolve_boozer_poloidal_modes:
+            solve = solve.model_copy(
+                update={
+                    "n_alpha": solution.mismatch.shape[0],
+                    "resolve_boozer_poloidal_modes": False,
+                }
+            )
         grad_b, grad_iota = _dudt_spectrum_gradient(
             bmnc,
             transform,
-            xm,
-            xn,
-            field.midpoint_modes,
-            amplitude * field.well_fractions,
-            1 / middle,
-            n_field_periods=n_field_periods,
-            n_alpha=n_alpha,
-            maximum_at_half_period=field.maximum_at_half_period,
-            settings=settings.solve,
+            field.b_min,
+            field.b_max,
+            solved_field=field,
+            xm_b=xm,
+            xn_b=xn,
+            settings=solve,
         )
         return value, np.asarray(grad_b), np.asarray(grad_iota)
 
@@ -732,42 +735,8 @@ def fitted_qi_distance(
     return distance(bmnc_b, iota, xm_b, xn_b)
 
 
-def _dudt_spectrum_loss(
-    bmnc,
-    iota,
-    xm,
-    xn,
-    midpoint,
-    increments,
-    inverse_middle,
-    *,
-    n_field_periods,
-    n_alpha,
-    maximum_at_half_period,
-    settings,
-):
-    residuals = _dudt_residuals(
-        midpoint,
-        increments,
-        inverse_middle,
-        _with_maximum_plane(bmnc, xn, n_field_periods, maximum_at_half_period),
-        xm,
-        xn / n_field_periods,
-        iota / n_field_periods,
-        settings,
-        n_alpha=n_alpha,
-    )
-    return 0.5 * (jnp.sum(residuals.mismatch**2) + jnp.sum(residuals.hinge**2))
-
-
 _dudt_spectrum_gradient = jax.jit(
-    jax.grad(_dudt_spectrum_loss, argnums=(0, 1)),
-    static_argnames=(
-        "n_field_periods",
-        "n_alpha",
-        "maximum_at_half_period",
-        "settings",
-    ),
+    jax.grad(qi_distance, argnums=(0, 1)), static_argnames=("settings",)
 )
 
 

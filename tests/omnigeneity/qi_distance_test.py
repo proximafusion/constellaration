@@ -207,10 +207,13 @@ def test_evaluate_fits_a_monotone_well_that_preserves_orientation(
     )
 
 
-def test_fitted_dudt_value_and_gradient(generic_spectrum):
+@pytest.mark.parametrize("resolve_modes", [False, True])
+def test_fitted_dudt_value_and_gradient(generic_spectrum, resolve_modes):
     spectrum = generic_spectrum
     settings = qi_distance.QIDistanceEvaluationSettings(
-        solve=qi_distance.QIDistanceSettings(n_alpha=8, n_eta=9),
+        solve=qi_distance.QIDistanceSettings(
+            n_alpha=8, n_eta=9, resolve_boozer_poloidal_modes=resolve_modes
+        ),
         midpoint_modes_shape=(1, 2),
         midpoint_seeds=((0.02, -0.01),),
         well_modes=3,

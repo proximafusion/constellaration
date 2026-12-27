@@ -136,18 +136,20 @@ def test_metrics_report_the_qi_distance_without_goodman_qi() -> None:
     )
     metrics = forward_model.metrics_from_equilibrium(wout, settings)
     assert metrics.qi is None
-    evaluations = metrics.qi_distance_evaluations
-    assert evaluations is not None
     assert settings.boozer_preset_settings is not None
-    surfaces = settings.boozer_preset_settings.normalized_toroidal_flux
-    assert surfaces is not None
-    assert len(evaluations) == len(surfaces)
-    solutions = [evaluation.solution for evaluation in evaluations]
-    assert all(isinstance(s.field, qi_distance.DudtQIField) for s in solutions)
-    assert all(s.converged and s.orientation_preserved for s in solutions)
-    assert metrics.qi_dudt == sum(s.distance for s in solutions)
+    settings.boozer_preset_settings.normalized_toroidal_flux = [0.0, 1.0]
+    with_inner = forward_model.metrics_from_equilibrium(wout, settings)
+    assert with_inner.qi_dudt == pytest.approx(metrics.qi_dudt, rel=1e-12)
+    evaluations = with_inner.qi_distance_evaluations
+    assert evaluations is not None
+    [evaluation] = evaluations
+    solution = evaluation.solution
+    assert isinstance(solution.field, qi_distance.DudtQIField)
+    assert solution.converged
+    assert solution.orientation_preserved
+    assert with_inner.qi_dudt == solution.distance
     restored = forward_model.ConstellarationMetrics.model_validate_json(
-        metrics.to_reporting_metrics().model_dump_json()
+        with_inner.to_reporting_metrics().model_dump_json()
     )
     assert restored.qi_distance_evaluations is not None
     for actual, expected in zip(restored.qi_distance_evaluations, evaluations):
@@ -175,6 +177,8 @@ def test_metrics_measure_the_qi_distance_to_given_target_fields() -> None:
         evaluation.solution.field for evaluation in fitted.qi_distance_evaluations
     ]
 
+    assert settings.boozer_preset_settings is not None
+    settings.boozer_preset_settings.normalized_toroidal_flux = [0.0, 1.0]
     metrics = forward_model.metrics_from_equilibrium(
         wout, settings, qi_target_fields=fields
     )
@@ -185,7 +189,9 @@ def test_metrics_measure_the_qi_distance_to_given_target_fields() -> None:
     assert min(jacobian) >= (
         settings.qi_distance_settings.solve.mapping_jacobian_margin - 1e-9
     )
-    with pytest.raises(ValueError, match="one QI target field per Boozer surface"):
+    with pytest.raises(
+        ValueError, match="one QI target field for the last Boozer surface"
+    ):
         forward_model.metrics_from_equilibrium(
             wout, settings, qi_target_fields=fields * 2
         )

@@ -10,7 +10,7 @@ from constellaration.mhd import (
     vmec_settings,
     vmec_utils,
 )
-from constellaration.omnigeneity import gamma_c
+from constellaration.omnigeneity import gamma_c, qi_distance
 from tests.equilibrium_reference_test import reference_inputs
 from tests.utils.vmec_utils_test import assert_directional_derivative
 
@@ -139,6 +139,9 @@ def test_all_alm_objectives_and_constraints_are_differentiable():
             metrics = model(
                 problems.Design.model_construct(boundary=boundary, pressure=pressure)
             )
+            # The fixture requests Goodman QI. Exercise the constraint assembly
+            # with a valid Dudt value without refitting a target on each re-solve.
+            metrics.qi_dudt = 0.5e-5
             values = [
                 problem.alm_objective_constraints(metrics) for problem in formulations
             ]
@@ -187,6 +190,31 @@ def test_differentiable_model_preserves_boundary_coordinates(monkeypatch) -> Non
                 rtol=0,
                 atol=8 * np.finfo(float).eps,
             )
+
+
+def test_fitted_dudt_constraint_end_to_end_gradient() -> None:
+    reference, settings = case()
+    settings.qi_settings = None
+    settings.turbulent_settings = None
+    # Keep the inner fit small so independent re-solves track the same minimum.
+    settings.qi_distance_settings = qi_distance.QIDistanceEvaluationSettings(
+        midpoint_modes_shape=(1, 2), well_modes=3
+    )
+    problem = problems.SimpleToBuildQIStellarator()
+    with vmecpp.enable_x64(True):
+        model = differentiable_forward_model.make_forward_model(reference, settings)
+        r = jnp.asarray(reference.boundary.r_cos)
+
+        def residual(t):
+            boundary = reference.boundary.model_copy(
+                update={"r_cos": r.at[1, 1].add(0.06 * t)}
+            )
+            metrics = model(reference.model_copy(update={"boundary": boundary}))
+            _, constraints = problem.alm_objective_constraints(metrics)
+            return constraints[2]
+
+        # Each perturbation re-solves VMEC, transforms to Boozer and refits Dudt.
+        assert_directional_derivative(residual, steps=(2e-4, 1e-4))
 
 
 def test_compression_end_to_end_gradient() -> None:

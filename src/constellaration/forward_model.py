@@ -16,6 +16,7 @@ from constellaration.mhd import vmec_utils
 from constellaration.omnigeneity import gamma_c, qi, qi_distance
 from constellaration.utils import pytree
 
+
 @pytree.register_pydantic_data
 class ConstellarationMetrics(pydantic.BaseModel):
     aspect_ratio: float
@@ -109,8 +110,8 @@ class ConstellarationSettings(pydantic.BaseModel):
     """Enable the Goodman QI residual. Requires a Boozer preset."""
 
     qi_distance_settings: qi_distance.QIDistanceEvaluationSettings | None = None
-    """Enable the fitted Dudt QI distance. Requires a Boozer preset. Its `solve`
-    settings also set the residual of given target fields."""
+    """Enable the Dudt QI distance on the last Boozer surface. Its `solve`
+    settings also control the distance to a supplied target."""
 
     gamma_c_settings: gamma_c.GammaCSettings | None = None
     turbulent_settings: (
@@ -133,6 +134,17 @@ class ConstellarationSettings(pydantic.BaseModel):
             ),
             magnetic_mirror_temperature=0.0,
             qi_settings=qi.QISettings(),
+        )
+
+    @staticmethod
+    def benchmark_dudt() -> "ConstellarationSettings":
+        """Benchmark settings: fitted edge Dudt QI and sampled mirror extrema."""
+        return ConstellarationSettings(
+            vmec_preset_settings=vmec_settings_module.VmecPresetSettings(
+                fidelity="high_fidelity",
+            ),
+            magnetic_mirror_temperature=0.0,
+            qi_distance_settings=qi_distance.QIDistanceEvaluationSettings(),
         )
 
     @staticmethod
@@ -168,8 +180,8 @@ def forward_model(
             vacuum are used.
         settings: the settings for the forward model; if None, default settings are
             used.
-        qi_target_fields: QI target fields, one per Boozer surface, to measure
-            `qi_dudt` against instead of fitting them; see `metrics_from_equilibrium`.
+        qi_target_fields: A single QI target field to measure `qi_dudt` against
+            instead of fitting it; see `metrics_from_equilibrium`.
 
     Returns:
         The computed metrics for the boundary.
@@ -205,18 +217,16 @@ def metrics_from_equilibrium(
     Args:
         equilibrium: The solved equilibrium.
         settings: The metrics to evaluate.
-        qi_target_fields: QI target fields, one per Boozer surface. When given,
-            `qi_dudt` is the distance to these fields instead of to fitted ones,
-            `qi_target_mapping_jacobian` reports their map Jacobians, and the SciPy
-            fit is skipped. For optimizing the targets jointly with the boundary;
-            the differentiable model takes them too.
+        qi_target_fields: A single QI target field for the last Boozer surface.
+            When given, `qi_dudt` is its distance, `qi_target_mapping_jacobian`
+            reports its map Jacobian, and the SciPy fit is skipped.
 
     Returns:
         The metrics.
 
     Raises:
         ValueError: If target fields are given without `qi_distance_settings` and a
-            Boozer preset, or not one per Boozer surface.
+            Boozer preset, or if their number is not one.
     """
     if settings.qi_distance_settings is not None:
         with enable_x64(True):
@@ -252,9 +262,9 @@ def _reporting_metrics_from_equilibrium(
 
     evaluations = qi_distance_evaluations(spectrum, equilibrium.nfp, distance_settings)
     metrics.qi_distance_evaluations = evaluations
-    solutions = [evaluation.solution for evaluation in evaluations]
-    if all(s.converged and s.orientation_preserved for s in solutions):
-        metrics.qi_dudt = sum(s.distance for s in solutions)
+    solution = evaluations[0].solution
+    if solution.converged and solution.orientation_preserved:
+        metrics.qi_dudt = solution.distance
     return metrics
 
 
@@ -263,7 +273,7 @@ def qi_distance_evaluations(
     n_field_periods: int,
     settings: qi_distance.QIDistanceEvaluationSettings,
 ) -> list[qi_distance.QIDistanceEvaluation]:
-    """Fit the Dudt QI target to each surface of the spectrum.
+    """Fit the Dudt QI target to the last surface of the spectrum.
 
     Args:
         spectrum: The Boozer spectrum, with its iota on each surface.
@@ -271,21 +281,19 @@ def qi_distance_evaluations(
         settings: The seeds and the solves.
 
     Returns:
-        One evaluation per surface, minimized over the QI field's shape and extrema,
-        with its convergence record.
+        The last surface's evaluation, with its convergence record, in a list.
     """
     return [
         qi_distance.evaluate_qi_distance(
             qi_distance.BoozerSurfaceSpectrum(
                 xm_b=np.asarray(spectrum.xm_b),
                 xn_b=np.asarray(spectrum.xn_b),
-                bmnc_b=np.asarray(spectrum.bmnc_b[:, surface]),
-                iota=float(spectrum.iota[surface]),
+                bmnc_b=np.asarray(spectrum.bmnc_b[:, -1]),
+                iota=float(spectrum.iota[-1]),
             ),
             n_field_periods,
             settings,
         )
-        for surface in range(spectrum.bmnc_b.shape[1])
     ]
 
 
@@ -344,23 +352,18 @@ def _metrics_from_equilibrium(
             raise ValueError(
                 "QI target fields need qi_distance_settings and a Boozer preset."
             )
-        if len(qi_target_fields) != spectrum.bmnc_b.shape[1]:
-            raise ValueError("Pass one QI target field per Boozer surface.")
-        distances = [
-            qi_distance.target_field_distance(
-                spectrum.bmnc_b[:, surface],
-                spectrum.iota[surface],
-                field=field,
-                xm_b=spectrum.xm_b,
-                xn_b=spectrum.xn_b,
-                settings=settings.qi_distance_settings.solve,
-            )
-            for surface, field in enumerate(qi_target_fields)
-        ]
-        target_distance = sum(d.distance for d in distances)
-        target_jacobian = jnp.concatenate(
-            [d.mapping_jacobian.ravel() for d in distances]
+        if len(qi_target_fields) != 1:
+            raise ValueError("Pass one QI target field for the last Boozer surface.")
+        distance = qi_distance.target_field_distance(
+            spectrum.bmnc_b[:, -1],
+            spectrum.iota[-1],
+            field=qi_target_fields[0],
+            xm_b=spectrum.xm_b,
+            xn_b=spectrum.xn_b,
+            settings=settings.qi_distance_settings.solve,
         )
+        target_distance = distance.distance
+        target_jacobian = distance.mapping_jacobian.ravel()
 
     flux_compression = None
     if settings.turbulent_settings is not None:
