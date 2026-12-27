@@ -1,6 +1,6 @@
 """Fixed-boundary VMEC++ optimization with an exact equilibrium adjoint.
 
-Run: python -m optimization_examples.launch_alm_lbfgsb
+Run: python -m optimization_examples.v1.launch_alm_lbfgsb
 """
 
 import numpy as np
