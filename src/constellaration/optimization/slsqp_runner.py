@@ -39,7 +39,7 @@ def run(
     ``objective_constraints`` returns a minimization objective and signed
     inequality residuals, with nonpositive values denoting feasibility.
     SLSQP uses a fixed objective scale targeting an initial magnitude of 1e-2;
-    the returned objective and gradient use the original units.
+    the returned regularized objective and gradient use the original units.
     With SciPy's ``disp`` option, log the initial, accepted and final iterates.
     """
     optimizer = settings.optimizer_settings
@@ -91,12 +91,19 @@ def run(
             }
         )
 
+    width_weight = settings.spectral_width_weight
     display = optimizer.options.get("disp", False)
 
     @jax.jit
     def values(x):
-        objective, constraints = objective_constraints(model(design_at(x)))
-        return jnp.concatenate((jnp.atleast_1d(objective), constraints)), objective
+        design = design_at(x)
+        objective, constraints = objective_constraints(model(design))
+        regularized = objective
+        if width_weight:
+            regularized += width_weight * surface_rz_fourier.spectral_width(
+                (design.boundary.r_cos, design.boundary.z_sin), normalize=False
+            )
+        return jnp.concatenate((jnp.atleast_1d(regularized), constraints)), objective
 
     @jax.jit
     def jacobian(pullback, cotangents):
@@ -115,10 +122,8 @@ def run(
         point = jnp.asarray(x)
         try:
             y, pullback, objective = jax.vjp(values, point, has_aux=True)
-        except RuntimeError as error:
-            if "VMEC++ did not converge" not in str(error):
-                raise
-            # Mark a failed equilibrium as infeasible without hiding other errors.
+        except Exception as error:
+            print(f"SLSQP evaluation failed: {error}", flush=True)
             failed_values = jnp.ones(1 + n_constraints, dtype=point.dtype)
             return failed_values.at[0].set(jnp.nan), None, None
         if display:
@@ -157,7 +162,7 @@ def run(
             )
         elif final_objective is not None:
             details = (
-                f"objective={final_objective: .6e}  "
+                f"regularized_objective={final_objective: .6e}  "
                 "constraint diagnostics unavailable"
             )
         else:

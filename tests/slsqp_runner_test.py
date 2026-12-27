@@ -31,6 +31,7 @@ def test_slsqp_design_coordinates(monkeypatch, with_pressure):
         max_poloidal_mode=1,
         max_toroidal_mode=0,
         infinity_norm_spectrum_scaling=1.0,
+        spectral_width_weight=0.0 if with_pressure else 0.25,
         log_axis_pressure_scaling=2,
         pressure_gradient_logits_scaling=3,
     )
@@ -66,6 +67,11 @@ def test_slsqp_design_coordinates(monkeypatch, with_pressure):
         assert result.fun == pytest.approx(-float(candidate.pressure.axis_pressure))
     else:
         assert candidate.pressure is None
+        # Both free m=1 coefficients start at one; R00 is unpenalized.
+        assert result.fun == pytest.approx(10.0 + 2 * config.spectral_width_weight)
+        np.testing.assert_allclose(
+            result.jac, 2 * config.spectral_width_weight * np.exp(-1.0), rtol=1e-6
+        )
 
 
 def test_slsqp_reports_accepted_iterates_not_line_search_trials(monkeypatch):
