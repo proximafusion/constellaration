@@ -17,6 +17,18 @@ from constellaration.utils import file_exporter
 from tests.equilibrium_reference_test import NAMES, REFERENCES, reference_inputs
 
 
+def test_wout_conversion_preserves_restart_trace():
+    reference = vmec_utils.VmecppWOut.model_validate_json(
+        Path("tests/utils/huggingface_dataset_wout.json").read_bytes()
+    )
+    trace = np.array([4, 2])
+    wout = vmecpp.VmecWOut.model_construct(
+        **{**vars(reference), "restart_reason_timetrace": trace}
+    )
+    converted = vmec_utils.vmecppwout_from_wout(wout)
+    np.testing.assert_array_equal(converted.restart_reason_timetrace, trace)
+
+
 def test_read_old_wout_json():
     with Path("tests/utils/huggingface_dataset_wout.json").open("r") as f:
         vmec_utils.VmecppWOut.model_validate_json(f.read())

@@ -522,7 +522,11 @@ def build_vmecpp_indata(
 def vmecppwout_from_wout(
     wout: vmecpp.VmecWOut,
 ) -> VmecppWOut:
-    return VmecppWOut.model_validate(wout, from_attributes=True)
+    # The alias `restart_reasons` is a list of (iteration, reason) pairs on
+    # VmecWOut. Read the underlying 1-D restart_reason_timetrace instead.
+    return VmecppWOut.model_validate(
+        wout, from_attributes=True, by_alias=False, by_name=True
+    )
 
 
 # TODO(mariap): Remove this class
