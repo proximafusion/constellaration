@@ -1,4 +1,4 @@
-"""Constrained boundary optimization with VMEC adjoints and SciPy SLSQP."""
+"""Constrained design optimization with VMEC adjoints and SciPy SLSQP."""
 
 from collections.abc import Callable, Iterable
 from functools import lru_cache
@@ -30,7 +30,11 @@ def run(
         [forward_model.ConstellarationMetrics], tuple[float | jax.Array, jax.Array]
     ],
 ) -> tuple[problems.Design, optimize.OptimizeResult]:
-    """Optimize the boundary; leave pressure and flux fixed.
+    """Optimize the boundary and, when provided, the pressure profile.
+
+    Axis pressure varies in scaled log coordinates, and the gradient logits vary
+    in scaled linear coordinates. The profile degree and flux prescription are
+    unchanged. Designs without a pressure profile vary only the boundary.
 
     ``objective_constraints`` returns a minimization objective and signed
     inequality residuals, with nonpositive values denoting feasibility.
@@ -61,8 +65,30 @@ def run(
         settings.forward_model_settings,
     )
 
+    pressure = initial.pressure
+    n_boundary = coefficients.size
+
     def design_at(x):
-        return initial.model_copy(update={"boundary": unpack(x * scale)})
+        trial_pressure = pressure
+        if pressure is not None:
+            axis_pressure = pressure.axis_pressure * jnp.exp(
+                settings.log_axis_pressure_scaling * x[-1]
+            )
+            gradient_logits = jnp.asarray(pressure.gradient_logits) + (
+                settings.pressure_gradient_logits_scaling * x[n_boundary:-1]
+            )
+            trial_pressure = pressure.model_copy(
+                update={
+                    "axis_pressure": axis_pressure,
+                    "gradient_logits": tuple(gradient_logits),
+                }
+            )
+        return initial.model_copy(
+            update={
+                "boundary": unpack(x[:n_boundary] * scale),
+                "pressure": trial_pressure,
+            }
+        )
 
     @jax.jit
     def values(x):
@@ -73,19 +99,34 @@ def run(
     def jacobian(pullback, cotangents):
         return jax.vmap(lambda cotangent: pullback(cotangent)[0])(cotangents)
 
+    n_constraints = 0
+
     # SciPy asks for the objective and constraints separately at the same point.
     @lru_cache(maxsize=1)
     def evaluate(x):
-        return jax.vjp(values, jnp.asarray(x))
+        point = jnp.asarray(x)
+        try:
+            return jax.vjp(values, point)
+        except RuntimeError as error:
+            if "VMEC++ did not converge" not in str(error):
+                raise
+            # Mark a failed equilibrium as infeasible without hiding other errors.
+            failed_values = jnp.ones(1 + n_constraints, dtype=point.dtype)
+            return failed_values.at[0].set(jnp.nan), None
 
     @lru_cache(maxsize=1)
     def derivative(x):
         y, pullback = evaluate(x)
+        if pullback is None:
+            return np.full((y.size, len(x)), np.nan, dtype=y.dtype)
         return np.asarray(jacobian(pullback, jnp.eye(y.size, dtype=y.dtype)))
 
     x0 = np.asarray(coefficients / scale)
-    initial_objective = evaluate(tuple(x0))[0][0]
-    magnitude = abs(float(initial_objective))
+    if pressure is not None:
+        x0 = np.concatenate((x0, np.zeros(1 + len(pressure.gradient_logits))))
+    initial_values, _ = evaluate(tuple(x0))
+    n_constraints = initial_values.size - 1
+    magnitude = abs(float(initial_values[0]))
     if not np.isfinite(magnitude):
         raise ValueError("The initial SLSQP objective must be finite")
     objective_scale = 1e-2 / magnitude if magnitude > np.finfo(float).eps else 1.0
