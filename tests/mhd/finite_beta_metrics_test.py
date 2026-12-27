@@ -45,6 +45,29 @@ def test_mercier_softmin():
         magnetics_utils.minimum_normalized_mercier_criterion(equilibrium, 0)
 
 
+def test_filter_isolated_mercier_dips_preserves_adjacent_dips_and_nonfinite():
+    profile = jnp.array([-2.0, 3.0, -100.0, 5.0, -4.0, -3.0, 2.0, -1.0, np.nan, -2.0])
+    expected = np.asarray(profile).copy()
+    expected[2] = 4.0
+    filt = jax.jit(magnetics_utils.filter_isolated_mercier_dips)
+    np.testing.assert_array_equal(filt(profile), expected)
+    np.testing.assert_array_equal(filt(profile[:2]), profile[:2])
+    with pytest.raises(ValueError, match="one-dimensional"):
+        magnetics_utils.filter_isolated_mercier_dips(profile[None, :])
+
+
+@vmecpp.enable_x64(True)
+def test_filter_isolated_mercier_dips_uses_strict_signs():
+    filt = jax.jit(magnetics_utils.filter_isolated_mercier_dips)
+    profile = jnp.array([2e-8, -1e-12, 4e-8])
+    assert filt(profile)[1] == pytest.approx(3e-8)
+    np.testing.assert_array_equal(
+        jax.grad(lambda p: filt(p)[1])(profile), [0.5, 0.0, 0.5]
+    )
+    for values in ([1, 0, 2], [0, -1, 2], [1, -1, 0], [1, -1, np.inf]):
+        np.testing.assert_array_equal(filt(jnp.array(values)), values)
+
+
 def test_beta_peaking_factor():
     equilibrium = vmec_utils.VmecppWOut.model_construct(
         betatotal=0.03, beta_vol=np.array([0.0, 0.09, 0.07])

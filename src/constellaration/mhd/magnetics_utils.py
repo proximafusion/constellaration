@@ -42,6 +42,25 @@ def normalized_mercier_profile(equilibrium: vmec_utils.VmecppWOut) -> jax.Array:
     return jnp.asarray(equilibrium.DMerc)[1:-1] * equilibrium.phi[-1] ** 2
 
 
+def filter_isolated_mercier_dips(profile: jax.Array) -> jax.Array:
+    """Replace a negative sample between two positive samples by their mean.
+
+    Use the original neighbors and preserve endpoints, zeros and nonfinite
+    samples. The sign test is discontinuous at zero.
+    """
+    profile = jnp.asarray(profile)
+    if profile.ndim != 1:
+        raise ValueError("Expected a one-dimensional Mercier profile.")
+    if profile.size < 3:
+        return profile
+
+    left, center, right = profile[:-2], profile[1:-1], profile[2:]
+    finite = jnp.isfinite(left) & jnp.isfinite(center) & jnp.isfinite(right)
+    isolated = finite & (left > 0) & (center < 0) & (right > 0)
+    filtered = jnp.where(isolated, 0.5 * left + 0.5 * right, center)
+    return jnp.concatenate((profile[:1], filtered, profile[-1:]))
+
+
 def mercier_soft_minimum(values: jax.Array, temperature: float) -> jax.Array | None:
     if not np.isfinite(temperature) or temperature <= 0:
         raise ValueError("temperature must be finite and positive")
