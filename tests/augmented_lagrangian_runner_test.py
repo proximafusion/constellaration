@@ -36,7 +36,7 @@ def metrics():
         qi=1e-5,
         qi_dudt=1e-5,
         normalized_mercier_profile=(0.01,) * 19,
-        mean_nemov_gamma_c=0.005,
+        maximum_j=0.105,
         volume_averaged_beta=0.03,
         beta_peaking_factor=3,
         flux_compression_in_regions_of_bad_curvature=0.1,
@@ -116,7 +116,8 @@ def test_joint_al_runner(
         assert (
             settings.qi_distance_settings == qi_distance.QIDistanceEvaluationSettings()
         )
-        assert settings.boozer_preset_settings.normalized_toroidal_flux == [1.0]
+        assert settings.boozer_preset_settings.normalized_toroidal_flux == [0.0, 1.0]
+        assert settings.magnetic_mirror_temperature == 1e-3
         assert ideal_mhd_parameters.toroidal_current.coefficients == [0.0]
         calls.append((boundary, ideal_mhd_parameters))
         if len(calls) == 2:

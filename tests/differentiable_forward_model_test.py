@@ -4,13 +4,14 @@ import numpy as np
 import vmecpp
 
 from constellaration import differentiable_forward_model, forward_model, problems
+from constellaration.boozer.boozer import BoozerPresetSettings
 from constellaration.mhd import (
     ideal_mhd_parameters_utils,
     pressure_profile,
     vmec_settings,
     vmec_utils,
 )
-from constellaration.omnigeneity import gamma_c, qi_distance
+from constellaration.omnigeneity import qi_distance
 from tests.equilibrium_reference_test import reference_inputs
 from tests.utils.vmec_utils_test import assert_directional_derivative
 
@@ -99,6 +100,57 @@ def test_differentiable_metrics_expose_full_mercier_profile():
         assert metrics.flux_compression_in_regions_of_bad_curvature is not None
 
 
+def test_differentiable_maximum_j_matches_reporting(monkeypatch):
+    reference, settings = case()
+    settings.qi_settings = None
+    settings.turbulent_settings = None
+    settings.boozer_preset_settings = BoozerPresetSettings(
+        normalized_toroidal_flux=[0.23, 0.71]
+    )
+    observed = []
+    evaluate = forward_model._metrics_from_equilibrium
+
+    def record_equilibrium(equilibrium, settings, spectrum, *args):
+        observed.append((equilibrium, spectrum))
+        return evaluate(equilibrium, settings, spectrum, *args)
+
+    monkeypatch.setattr(forward_model, "_metrics_from_equilibrium", record_equilibrium)
+    with vmecpp.enable_x64(True):
+        model = differentiable_forward_model.make_forward_model(reference, settings)
+        metrics = model(reference)
+        [(equilibrium, spectrum)] = observed
+        reported = forward_model.metrics_from_equilibrium(equilibrium, settings)
+        assert metrics.maximum_j is not None
+        assert reported.maximum_j is not None
+        assert np.isfinite(metrics.maximum_j)
+        np.testing.assert_allclose(metrics.maximum_j, reported.maximum_j, rtol=1e-12)
+        monkeypatch.setattr(forward_model, "_metrics_from_equilibrium", evaluate)
+
+        r = jnp.asarray(reference.boundary.r_cos)
+
+        def margin(t):
+            boundary = reference.boundary.model_copy(
+                update={"r_cos": r.at[1, 1].add(0.06 * t)}
+            )
+            return model(reference.model_copy(update={"boundary": boundary})).maximum_j
+
+        assert_directional_derivative(margin, steps=(2e-5, 1e-5), rtol=2e-3, atol=3e-5)
+
+        fitted_on = []
+
+        def fit(bmnc, iota, *_):
+            fitted_on.append((bmnc, iota))
+            return 0.5e-5
+
+        monkeypatch.setattr(qi_distance, "fitted_qi_distance", fit)
+        settings.qi_distance_settings = qi_distance.QIDistanceEvaluationSettings()
+        fitted = model(reference)
+        [(bmnc, iota)] = fitted_on
+        np.testing.assert_array_equal(bmnc, spectrum.bmnc_b[:, -1])
+        assert iota == spectrum.iota[-1]
+        assert fitted.qi_dudt == 0.5e-5
+
+
 def test_all_alm_objectives_and_constraints_are_differentiable():
     reference, settings = case()
     formulations = [
@@ -112,15 +164,8 @@ def test_all_alm_objectives_and_constraints_are_differentiable():
     ]
     profile = reference.pressure
     assert profile is not None
-    # This integration test checks the chain rule, not Γc quadrature fidelity.
-    # Keep the batched reverse-mode check small enough for hosted CI runners.
-    settings.gamma_c_settings = gamma_c.GammaCSettings(
-        n_field_lines=8,
-        n_toroidal_points=64,
-        n_pitch_angles=12,
-        n_bounce_quadrature_points=12,
-        n_extrema_points=48,
-        max_wells_per_transit=8,
+    settings.boozer_preset_settings = BoozerPresetSettings(
+        normalized_toroidal_flux=[0.23, 0.71]
     )
     with vmecpp.enable_x64(True):
         model = differentiable_forward_model.make_forward_model(reference, settings)
@@ -149,8 +194,8 @@ def test_all_alm_objectives_and_constraints_are_differentiable():
                 [jnp.concatenate((jnp.atleast_1d(obj), cons)) for obj, cons in values]
             )
 
-        # Bounce quadrature and individual Mercier samples amplify VMEC re-solve
-        # noise. Allow the observed cross-platform noise floor near zero while
+        # Individual Mercier samples amplify VMEC re-solve noise.
+        # Allow the observed cross-platform noise floor near zero while
         # keeping the relative check for larger derivatives.
         assert_directional_derivative(
             evaluate, steps=(2e-5, 1e-5), rtol=2e-3, atol=3e-5

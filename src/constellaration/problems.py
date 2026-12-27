@@ -13,7 +13,7 @@ from constellaration import forward_model
 from constellaration.boozer.boozer import BoozerPresetSettings
 from constellaration.geometry import surface_rz_fourier
 from constellaration.mhd import ideal_mhd_parameters_utils, pressure_profile
-from constellaration.omnigeneity import gamma_c, qi_distance
+from constellaration.omnigeneity import qi_distance
 from constellaration.utils import pytree
 
 _DEFAULT_RELATIVE_TOLERANCE = 1e-2
@@ -337,7 +337,7 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
     """Shared QI and sampled-stability constraints for joint candidates."""
 
     _edge_magnetic_mirror_ratio_upper_bound: pydantic.PositiveFloat = 0.3
-    _gamma_c_upper_bound: pydantic.PositiveFloat = 0.01
+    _maximum_j_lower_bound: float = 0.1
 
     n_constraints: ClassVar[int]
 
@@ -348,11 +348,11 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
     def _common_constraint_violations(
         self, metrics: forward_model.ConstellarationMetrics
     ) -> tuple[np.ndarray, float, float] | None:
-        """Return the QI, Mercier and Nemov Γ_c residuals."""
+        """Return the QI, Mercier and maximum-J residuals."""
         qi_value = metrics.qi_dudt
         required = (
             qi_value,
-            metrics.mean_nemov_gamma_c,
+            metrics.maximum_j,
             metrics.volume_averaged_beta,
         )
         if any(value is None or not np.isfinite(value) for value in required):
@@ -365,26 +365,26 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
         mercier = mercier[first - 1 :]
         if not np.all(np.isfinite(mercier)):
             return None
-        assert metrics.mean_nemov_gamma_c is not None
-        if qi_value < 0 or metrics.mean_nemov_gamma_c < 0:
+        if qi_value < 0:
             return None
 
-        legacy, gamma = self._qi_gamma_constraints(metrics, np)
+        legacy, max_j = self._qi_and_max_j_constraints(metrics, np)
         temperature = self.mercier_softmin_temperature
         softmin_residual = temperature * np.logaddexp.reduce(
             -np.asarray(mercier) / temperature
         )
-        return legacy, softmin_residual, gamma
+        return legacy, softmin_residual, max_j
 
-    def _qi_gamma_constraints(self, metrics, xp):
+    def _qi_and_max_j_constraints(self, metrics, xp):
         legacy = self._normalized_qi_constraints(metrics, xp)
-        gamma = metrics.mean_nemov_gamma_c
-        if gamma is None:
-            raise ValueError("Finite-beta QI problems require Nemov Gamma_c")
-        return legacy, gamma / self._gamma_c_upper_bound - 1
+        margin = metrics.maximum_j
+        if margin is None:
+            raise ValueError("Finite-beta QI problems require the maximum-J margin")
+        bound = self._maximum_j_lower_bound
+        return legacy, (bound - margin) / bound
 
     def _finite_beta_constraints(self, metrics):
-        legacy, gamma = self._qi_gamma_constraints(metrics, jnp)
+        legacy, max_j = self._qi_and_max_j_constraints(metrics, jnp)
         profile = metrics.normalized_mercier_profile
         if profile is None or len(profile) == 0:
             raise ValueError("Finite-beta QI problems require a Mercier profile")
@@ -395,7 +395,7 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
         # stricter than the reporting soft minimum. The floor increases as
         # the radial grid adds retained points.
         floor = self.mercier_softmin_temperature * np.log(values.size)
-        return legacy, (floor - values) * s**1.5, gamma
+        return legacy, (floor - values) * s**1.5, max_j
 
     @staticmethod
     def _first_mercier_surface(n_flux_surfaces: int) -> int:
@@ -412,11 +412,10 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
     ) -> forward_model.ConstellarationSettings:
         update: dict[str, object] = {
             "boozer_preset_settings": BoozerPresetSettings(
-                normalized_toroidal_flux=[1.0]
+                normalized_toroidal_flux=[0.0, 1.0]
             ),
             "qi_settings": None,
             "qi_distance_settings": qi_distance.QIDistanceEvaluationSettings(),
-            "gamma_c_settings": settings.gamma_c_settings or gamma_c.GammaCSettings(),
         }
         if settings.vmec_settings is None:
             update["vmec_preset_settings"] = settings.vmec_preset_settings.model_copy(
@@ -467,13 +466,13 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
         4. Edge magnetic mirror ratio <= 0.3.
         5. Maximum elongation <= 5.
         6. Conservative soft minimum of the normalized Mercier criterion > 0.
-        7. Mean Nemov Γ_c < 0.01 (by default at s = 0.25).
+        7. Maximum-J margin >= 0.1 over the sampled Boozer interval.
 
     There is no minimum beta or beta-peaking constraint.
     All bounds are enforced without a relative feasibility tolerance. Mercier
     is evaluated on interior VMEC samples with normalized toroidal flux
-    s >= 0.1. Nemov Γ_c is a confinement proxy. Toroidal current is zero, and
-    edge flux is estimated for an approximately 1 T axis field.
+    s >= 0.1. Toroidal current is zero, and edge flux is estimated for an
+    approximately 1 T axis field.
 
     Scoring:
         * Maximizes VMEC's volume-averaged beta, expressed as a fraction.
@@ -500,8 +499,8 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
     ) -> tuple[float | jax.Array, jax.Array]:
         beta = metrics.volume_averaged_beta
         assert beta is not None
-        legacy, mercier, gamma = self._finite_beta_constraints(metrics)
-        return -beta, jnp.concatenate((legacy, mercier, jnp.stack((gamma,))))
+        legacy, mercier, max_j = self._finite_beta_constraints(metrics)
+        return -beta, jnp.concatenate((legacy, mercier, jnp.stack((max_j,))))
 
     def _normalized_constraint_violations(
         self, metrics: forward_model.ConstellarationMetrics
@@ -509,19 +508,18 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
         common = self._common_constraint_violations(metrics)
         if common is None:
             return np.full(self.n_constraints, np.inf)
-        legacy, mercier, gamma = common
-        violations = np.concatenate((legacy, [mercier, gamma]))
+        legacy, mercier, max_j = common
+        violations = np.concatenate((legacy, [mercier, max_j]))
         return np.where(np.isfinite(violations), violations, np.inf)
 
     def is_feasible(self, metrics: forward_model.ConstellarationMetrics) -> bool:
         violations = self._normalized_constraint_violations(metrics)
-        aspect, _, _, _, _, mercier, gamma = violations
+        aspect, _, _, _, _, mercier, _ = violations
         return bool(
             self._meets_dudt_bound(metrics)
             and np.all(violations <= 0)
             and aspect < 0
             and mercier < 0
-            and gamma < 0
         )
 
     def get_objective(
@@ -547,15 +545,15 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
         4. Edge magnetic mirror ratio <= 0.3.
         5. Maximum elongation <= 5.
         6. Conservative soft minimum of the normalized Mercier criterion > 0.
-        7. Mean Nemov Γ_c < 0.01 (by default at s = 0.25).
+        7. Maximum-J margin >= 0.05 over the sampled Boozer interval.
         8. VMEC volume-averaged beta >= 0.02 (2%).
         9. Beta peaking in [2.9, 3.1], inclusive. Beta peaking is axis beta
            divided by VMEC's volume-averaged beta.
 
     All bounds are enforced without a relative feasibility tolerance. Mercier
     is evaluated on interior VMEC samples with normalized toroidal flux
-    s >= 0.1. Nemov Γ_c is a confinement proxy. Toroidal current is zero, and
-    edge flux is estimated for an approximately 1 T axis field.
+    s >= 0.1. Toroidal current is zero, and edge flux is estimated for an
+    approximately 1 T axis field.
 
     Scoring:
         * Maximizes the minimum normalized magnetic gradient scale length at the
@@ -577,6 +575,7 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
     """
 
     _aspect_ratio_upper_bound: pydantic.PositiveFloat = 6.0
+    _maximum_j_lower_bound: float = 0.05
     _volume_averaged_beta_lower_bound: pydantic.PositiveFloat = 0.02
     _beta_peaking_factor_lower_bound: pydantic.PositiveFloat = 2.9
     _beta_peaking_factor_upper_bound: pydantic.PositiveFloat = 3.1
@@ -605,7 +604,7 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
         return np.where(np.isfinite(violations), violations, np.inf)
 
     def _append_beta_constraints(self, common, metrics, xp):
-        legacy, mercier, gamma = common
+        legacy, mercier, max_j = common
         beta, peaking = metrics.volume_averaged_beta, metrics.beta_peaking_factor
         assert beta is not None
         assert peaking is not None
@@ -619,7 +618,7 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
                 xp.atleast_1d(mercier),
                 xp.stack(
                     (
-                        gamma,
+                        max_j,
                         (beta_min - beta) / beta_min,
                         (peaking_min - peaking) / peaking_scale,
                         (peaking - peaking_max) / peaking_scale,
@@ -630,12 +629,10 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
 
     def is_feasible(self, metrics: forward_model.ConstellarationMetrics) -> bool:
         violations = self._normalized_constraint_violations(metrics)
-        _, _, _, _, _, mercier, gamma, _, _, _ = violations
         return bool(
             self._meets_dudt_bound(metrics)
             and np.all(violations <= 0)
-            and mercier < 0
-            and gamma < 0
+            and violations[5] < 0
         )
 
 

@@ -1,7 +1,5 @@
 from collections.abc import Callable
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 import pydantic
 from vmecpp import enable_x64
@@ -13,7 +11,8 @@ from constellaration.mhd import ideal_mhd_parameters as ideal_mhd_parameters_mod
 from constellaration.mhd import magnetics_utils, turbulent_transport
 from constellaration.mhd import vmec_settings as vmec_settings_module
 from constellaration.mhd import vmec_utils
-from constellaration.omnigeneity import gamma_c, qi, qi_distance
+from constellaration.omnigeneity import qi, qi_distance
+from constellaration.omnigeneity.maximum_j import compute_maximum_j
 from constellaration.utils import pytree
 
 
@@ -60,7 +59,8 @@ class ConstellarationMetrics(pydantic.BaseModel):
     enabled, including where a fit that did not converge or folded withholds
     `qi_dudt`."""
 
-    mean_nemov_gamma_c: float | None = None
+    maximum_j: float | None = None
+    """Maximum-J proxy on the sampled Boozer interval; larger is better."""
 
     flux_compression_in_regions_of_bad_curvature: float | None = None
 
@@ -112,8 +112,6 @@ class ConstellarationSettings(pydantic.BaseModel):
     qi_distance_settings: qi_distance.QIDistanceEvaluationSettings | None = None
     """Enable the Dudt QI distance on the last Boozer surface. Its `solve`
     settings also control the distance to a supplied target."""
-
-    gamma_c_settings: gamma_c.GammaCSettings | None = None
     turbulent_settings: (
         turbulent_transport.IdealMHDTurbulentTransportMetricsSettings | None
     ) = turbulent_transport.IdealMHDTurbulentTransportMetricsSettings(
@@ -228,7 +226,9 @@ def metrics_from_equilibrium(
         ValueError: If target fields are given without `qi_distance_settings` and a
             Boozer preset, or if their number is not one.
     """
-    if settings.qi_distance_settings is not None:
+    if settings.qi_distance_settings is not None or _requests_multiple_surfaces(
+        settings.boozer_preset_settings
+    ):
         with enable_x64(True):
             return _reporting_metrics_from_equilibrium(
                 equilibrium, settings, qi_target_fields
@@ -241,25 +241,17 @@ def _reporting_metrics_from_equilibrium(
     settings: ConstellarationSettings,
     qi_target_fields: list[qi_distance.DudtQIField] | None,
 ) -> ConstellarationMetrics:
-    spectrum = None
-    distance_settings = settings.qi_distance_settings
-    if settings.qi_settings is not None or distance_settings is not None:
-        transform = _prepare_boozer_spectrum(
-            equilibrium, settings.boozer_preset_settings
-        )
-        if transform is not None:
-            spectrum = transform(equilibrium)
-
+    transform = _prepare_boozer_spectrum(equilibrium, settings)
+    spectrum = None if transform is None else transform(equilibrium)
     metrics = _metrics_from_equilibrium(
         equilibrium,
         settings,
         spectrum,
-        _prepare_gamma_c(equilibrium, settings),
         qi_target_fields,
     ).to_reporting_metrics()
+    distance_settings = settings.qi_distance_settings
     if spectrum is None or distance_settings is None or qi_target_fields is not None:
         return metrics
-
     evaluations = qi_distance_evaluations(spectrum, equilibrium.nfp, distance_settings)
     metrics.qi_distance_evaluations = evaluations
     solution = evaluations[0].solution
@@ -301,7 +293,6 @@ def _metrics_from_equilibrium(
     equilibrium: vmec_utils.VmecppWOut,
     settings: ConstellarationSettings,
     spectrum: boozer_module.BoozerSpectrum | None,
-    gamma: Callable[[vmec_utils.VmecppWOut], jax.Array] | None,
     qi_target_fields: list[qi_distance.DudtQIField] | None = None,
 ) -> ConstellarationMetrics:
     """Shared metric evaluation for concrete and traced VMEC outputs."""
@@ -335,6 +326,12 @@ def _metrics_from_equilibrium(
             equilibrium, theta_phi
         )
         * nfp
+    )
+
+    maximum_j = (
+        compute_maximum_j(spectrum, nfp)
+        if spectrum is not None and spectrum.s.size >= 2
+        else None
     )
 
     goodman_qi = None
@@ -396,17 +393,22 @@ def _metrics_from_equilibrium(
         qi=goodman_qi,
         qi_dudt=target_distance,
         qi_target_mapping_jacobian=target_jacobian,
-        mean_nemov_gamma_c=None if gamma is None else jnp.mean(gamma(equilibrium)),
+        maximum_j=maximum_j,
         flux_compression_in_regions_of_bad_curvature=flux_compression,
     )
 
 
 def _prepare_boozer_spectrum(
     equilibrium: vmec_utils.VmecppWOut,
-    preset: boozer_module.BoozerPresetSettings | None,
+    settings: ConstellarationSettings,
 ) -> Callable[[vmec_utils.VmecppWOut], boozer_module.BoozerSpectrum] | None:
-    """Prepare a reusable transform for the QI surfaces at this VMEC resolution."""
-    if preset is None:
+    """Prepare a reusable transform for requested metrics at this VMEC resolution."""
+    preset = settings.boozer_preset_settings
+    if preset is None or (
+        settings.qi_settings is None
+        and settings.qi_distance_settings is None
+        and not _requests_multiple_surfaces(preset)
+    ):
         return None
     transform = boozer_module.make_transform(
         {key: getattr(equilibrium, key) for key in ("xm", "xn", "xm_nyq", "xn_nyq")},
@@ -428,9 +430,10 @@ def _prepare_boozer_spectrum(
     return spectrum
 
 
-def _prepare_gamma_c(
-    equilibrium: vmec_utils.VmecppWOut, settings: ConstellarationSettings
-) -> Callable[[vmec_utils.VmecppWOut], jax.Array] | None:
-    if settings.gamma_c_settings is None:
-        return None
-    return gamma_c.make_gamma_c(equilibrium, settings.gamma_c_settings)[1]
+def _requests_multiple_surfaces(
+    preset: boozer_module.BoozerPresetSettings | None,
+) -> bool:
+    if preset is None:
+        return False
+    surfaces = preset.normalized_toroidal_flux
+    return surfaces is None or len(surfaces) >= 2

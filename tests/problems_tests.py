@@ -30,7 +30,7 @@ def metrics():
         minimum_normalized_magnetic_gradient_scale_length=2,
         qi_dudt=1e-5,
         normalized_mercier_profile=(0.01,),
-        mean_nemov_gamma_c=0.005,
+        maximum_j=0.105,
         volume_averaged_beta=0.03,
         beta_peaking_factor=3,
     )
@@ -78,7 +78,7 @@ def test_maximum_beta_problem(metrics):
         ("edge_rotational_transform_over_n_field_periods", 0.224),
         ("max_elongation", 5.01),
         ("normalized_mercier_profile", (0.0,)),
-        ("mean_nemov_gamma_c", 0.01),
+        ("maximum_j", 0.09),
         ("qi_dudt", None),
         ("volume_averaged_beta", None),
     ]:
@@ -126,7 +126,7 @@ def test_simple_to_build_finite_beta_problem(metrics):
         ("edge_magnetic_mirror_ratio", 0.301),
         ("max_elongation", 5.01),
         ("normalized_mercier_profile", (0.0,)),
-        ("mean_nemov_gamma_c", 0.01),
+        ("maximum_j", 0.049),
         ("volume_averaged_beta", 0.01999),
         ("beta_peaking_factor", 2.899),
         ("beta_peaking_factor", 3.101),
@@ -155,21 +155,27 @@ def test_simple_to_build_finite_beta_problem(metrics):
     )
 
 
-def test_simple_to_build_finite_beta_nemov_constraint(metrics):
-    problem = problems.SimpleToBuildFiniteBetaQIStellarator()
-    objective, constraints = problem.alm_objective_constraints(metrics)
-    over_cap = metrics.model_copy(update={"mean_nemov_gamma_c": 0.012})
-    over_cap_objective, over_cap_constraints = problem.alm_objective_constraints(
-        over_cap
-    )
-
-    assert objective == over_cap_objective
-    # The Nemov residual precedes the three beta residuals.
-    assert constraints[-4] == pytest.approx(-0.5)
-    assert over_cap_constraints[-4] == pytest.approx(0.2)
-    np.testing.assert_array_equal(over_cap_constraints[:-4], constraints[:-4])
-    np.testing.assert_array_equal(over_cap_constraints[-3:], constraints[-3:])
-    assert not problem.is_feasible(over_cap)
+def test_maximum_j_constraint_is_finite_beta_only(metrics):
+    for problem, index, lower_bound in (
+        (problems.MaximumBetaQIStellarator(), -1, 0.1),
+        (problems.SimpleToBuildFiniteBetaQIStellarator(), -4, 0.05),
+    ):
+        for ratio, expected in ((0.9, 0.1), (1.0, 0.0), (1.2, -0.2)):
+            trial = metrics.model_copy(update={"maximum_j": ratio * lower_bound})
+            _, residuals = problem.alm_objective_constraints(trial)
+            reported = problem._normalized_constraint_violations(trial)
+            assert residuals[index] == pytest.approx(expected, abs=1e-7)
+            assert reported[index] == pytest.approx(expected, abs=1e-9)
+            assert problem.is_feasible(trial) == (ratio >= 1.0)
+    for problem in (
+        problems.SimpleToBuildQIStellarator(),
+        problems.MHDStableQIStellarator(),
+    ):
+        invalid = metrics.model_copy(update={"maximum_j": -1.0})
+        np.testing.assert_array_equal(
+            problem.alm_objective_constraints(metrics)[1],
+            problem.alm_objective_constraints(invalid)[1],
+        )
 
 
 @pytest.mark.parametrize(
@@ -232,9 +238,8 @@ def test_missing_or_invalid_common_metrics_are_infeasible(metrics, problem_type,
         ("normalized_mercier_profile", None),
         ("normalized_mercier_profile", ()),
         ("normalized_mercier_profile", (np.nan,)),
-        ("mean_nemov_gamma_c", None),
-        ("mean_nemov_gamma_c", np.nan),
-        ("mean_nemov_gamma_c", -0.001),
+        ("maximum_j", None),
+        ("maximum_j", np.nan),
     ]:
         invalid = metrics.model_copy(update={name: value})
         assert np.array_equal(
@@ -272,9 +277,7 @@ def test_candidate_pressure_reaches_forward_model(monkeypatch, metrics):
         assert (
             settings.qi_distance_settings == qi_distance.QIDistanceEvaluationSettings()
         )
-        assert settings.boozer_preset_settings.normalized_toroidal_flux == [1.0]
-        assert settings.gamma_c_settings is not None
-        assert settings.gamma_c_settings.gamma_c_surfaces == (0.25,)
+        assert settings.boozer_preset_settings.normalized_toroidal_flux == [0.0, 1.0]
         return metrics
 
     monkeypatch.setattr(forward_model, "forward_model", evaluate)
