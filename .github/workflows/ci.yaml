@@ -58,7 +58,7 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install netcdf
       - name: Install package
-        run: python -m pip install .[test]
+        run: python -m pip install .[test] pytest-github-actions-annotate-failures==0.4.3
       - name: Test package
         run: python -m pytest tests/
 

@@ -63,21 +63,27 @@ def test_qi_problems_have_the_same_strict_dudt_bound(metrics, problem_type):
     _, good_residuals = problem.alm_objective_constraints(at_bound)
     _, bad_residuals = problem.alm_objective_constraints(over_bound)
     assert good_residuals[2] == pytest.approx(0.0)
-    assert bad_residuals[2] > 0
+    assert bad_residuals[2] == pytest.approx(1e-3, abs=1e-7)
+    assert problem.compute_feasibility(over_bound) == pytest.approx(1e-3)
+    half = at_bound.model_copy(update={"qi_dudt": 0.5e-5})
+    assert problem.alm_objective_constraints(half)[1][2] == pytest.approx(-0.5)
 
 
 def test_maximum_beta_problem(metrics):
     problem = problems.MaximumBetaQIStellarator()
+    at_limit = metrics.model_copy(update={"aspect_ratio": 12.0})
+    assert problem.is_feasible(at_limit)
+    assert problem.compute_feasibility(at_limit) == 0.0
     assert problem.is_feasible(metrics)
     assert problem.get_objective(metrics) == (0.03, False)
     for name, value in [
-        ("aspect_ratio", 12),
+        ("aspect_ratio", 12.001),
         ("edge_magnetic_mirror_ratio", 0.301),
         ("edge_magnetic_mirror_ratio", np.nan),
         ("qi_dudt", 1.01e-5),
         ("edge_rotational_transform_over_n_field_periods", 0.224),
         ("max_elongation", 5.01),
-        ("normalized_mercier_profile", (0.0,)),
+        ("normalized_mercier_profile", (-1e-8,)),
         ("maximum_j", 0.09),
         ("qi_dudt", None),
         ("volume_averaged_beta", None),
@@ -125,7 +131,7 @@ def test_simple_to_build_finite_beta_problem(metrics):
         ("edge_rotational_transform_over_n_field_periods", 0.224),
         ("edge_magnetic_mirror_ratio", 0.301),
         ("max_elongation", 5.01),
-        ("normalized_mercier_profile", (0.0,)),
+        ("normalized_mercier_profile", (-1e-8,)),
         ("maximum_j", 0.049),
         ("volume_averaged_beta", 0.01999),
         ("beta_peaking_factor", 2.899),
@@ -184,26 +190,47 @@ def test_maximum_j_constraint_is_finite_beta_only(metrics):
 )
 def test_mercier_residuals_are_derived_from_profile(metrics, problem_type):
     problem = problem_type()
+    marginal = metrics.model_copy(update={"normalized_mercier_profile": (0.0,)})
+    assert problem.is_feasible(marginal)
+    assert problem.compute_feasibility(marginal) == 0.0
+    assert problem.alm_objective_constraints(marginal)[1][5] == 0.0
     _, alm_residuals = problem.alm_objective_constraints(metrics)
     reporting_residuals = problem._normalized_constraint_violations(metrics)
-    assert alm_residuals[5] == pytest.approx(-0.01 * 0.5**1.5)
+    assert alm_residuals[5] == pytest.approx(-0.01)
     assert reporting_residuals[5] == pytest.approx(-0.01)
 
     metrics = metrics.model_copy(update={"normalized_mercier_profile": (-0.08, 0.08)})
     _, sampled = problem.alm_objective_constraints(metrics)
-    floor = problem.mercier_softmin_temperature * np.log(2)
-    weights = (np.arange(1, 3) / 3) ** 1.5
-    np.testing.assert_allclose(
-        sampled[5:7], weights * (floor - np.array([-0.08, 0.08]))
-    )
+    np.testing.assert_allclose(sampled[5:7], [0.08, -0.08])
     np.testing.assert_allclose(sampled[:5], alm_residuals[:5])
     np.testing.assert_allclose(sampled[7:], alm_residuals[6:])
+    assert problem._normalized_constraint_violations(metrics)[5] == pytest.approx(
+        max(sampled[5:7])
+    )
 
-    problem = problem_type(mercier_softmin_temperature=0.01)
-    marginal = metrics.model_copy(update={"normalized_mercier_profile": (0.005, 0.005)})
-    assert not problem.is_feasible(marginal)
-    _, sampled = problem.alm_objective_constraints(marginal)
-    assert np.all(sampled[5:7] > 0)
+    positive = metrics.model_copy(update={"normalized_mercier_profile": (0.005, 0.005)})
+    assert problem.is_feasible(positive)
+    assert problem._normalized_constraint_violations(positive)[5] == pytest.approx(
+        -0.005
+    )
+
+    isolated_dip = metrics.model_copy(
+        update={"normalized_mercier_profile": (0.03, -0.01, 0.05)}
+    )
+    _, sampled = problem.alm_objective_constraints(isolated_dip)
+    np.testing.assert_allclose(sampled[5:8], [-0.03, -0.04, -0.05])
+    assert problem._normalized_constraint_violations(isolated_dip)[5] == pytest.approx(
+        max(sampled[5:8])
+    )
+    assert problem.is_feasible(isolated_dip)
+
+    adjacent_dips = metrics.model_copy(
+        update={"normalized_mercier_profile": (0.03, -0.01, -0.02, 0.05)}
+    )
+    assert problem._normalized_constraint_violations(adjacent_dips)[5] == pytest.approx(
+        0.02
+    )
+    assert not problem.is_feasible(adjacent_dips)
 
     # On a 21-point full grid, omit s=0.05 but keep s=0.1.
     masked = metrics.model_copy(
@@ -212,8 +239,7 @@ def test_mercier_residuals_are_derived_from_profile(metrics, problem_type):
     assert problem.is_feasible(masked)
     _, sampled = problem.alm_objective_constraints(masked)
     assert sampled.size == problem.n_alm_constraints(21) == problem.n_constraints + 17
-    floor = problem.mercier_softmin_temperature * np.log(18)
-    np.testing.assert_allclose(sampled[5], (floor - 0.03) * 0.1**1.5, rtol=2e-6)
+    np.testing.assert_allclose(sampled[5], -0.03)
     assert not problem.is_feasible(
         masked.model_copy(
             update={"normalized_mercier_profile": (np.nan, -0.01) + (0.03,) * 17}

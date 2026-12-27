@@ -128,7 +128,15 @@ def test_metrics_skip_boozer_when_qi_is_not_requested(
 
 
 @vmecpp.enable_x64(True)
-def test_metrics_report_the_qi_distance_without_goodman_qi() -> None:
+def test_metrics_report_the_qi_distance_without_goodman_qi(monkeypatch) -> None:
+    spectra = []
+    evaluate = qi_distance.evaluate_qi_distance
+
+    def record_fit(spectrum, n_field_periods, settings):
+        spectra.append(spectrum)
+        return evaluate(spectrum, n_field_periods, settings)
+
+    monkeypatch.setattr(qi_distance, "evaluate_qi_distance", record_fit)
     _, _, settings = reference_inputs("boundary_1")
     settings.qi_settings = None
     settings.qi_distance_settings = qi_distance.QIDistanceEvaluationSettings()
@@ -143,12 +151,20 @@ def test_metrics_report_the_qi_distance_without_goodman_qi() -> None:
     with_inner = forward_model.metrics_from_equilibrium(wout, settings)
     assert with_inner.maximum_j is not None
     assert np.isfinite(with_inner.maximum_j)
-    assert with_inner.qi_dudt == pytest.approx(metrics.qi_dudt, rel=1e-12)
+    # Check surface selection before the nonlinear fit amplifies batching roundoff.
+    single, batched = spectra
+    np.testing.assert_array_equal(single.xm_b, batched.xm_b)
+    np.testing.assert_array_equal(single.xn_b, batched.xn_b)
+    np.testing.assert_allclose(single.bmnc_b, batched.bmnc_b, rtol=1e-12, atol=1e-14)
+    assert single.iota == batched.iota
+    assert metrics.qi_dudt is not None
+    assert with_inner.qi_dudt == pytest.approx(metrics.qi_dudt, rel=1e-6)
     evaluations = with_inner.qi_distance_evaluations
     assert evaluations is not None
     [evaluation] = evaluations
     solution = evaluation.solution
     assert isinstance(solution.field, qi_distance.DudtQIField)
+    assert solution.field.bounded
     assert solution.converged
     assert solution.orientation_preserved
     assert with_inner.qi_dudt == solution.distance
