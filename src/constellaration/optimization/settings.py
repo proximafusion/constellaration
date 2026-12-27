@@ -96,6 +96,11 @@ class OptimizationSettings(pydantic.BaseModel):
     """Scaling factor for the spectrum when applying the infinity norm
     in the objective or constraints."""
 
+    spectral_width_weight: float = pydantic.Field(
+        default=0.0, ge=0, allow_inf_nan=False
+    )
+    """Weight on the unnormalized spectral width in the SLSQP search objective."""
+
     log_axis_pressure_scaling: float = pydantic.Field(
         default=1.0, gt=0, allow_inf_nan=False
     )
