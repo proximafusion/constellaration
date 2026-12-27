@@ -123,6 +123,7 @@ def test_metrics_skip_boozer_when_qi_is_not_requested(
     metrics = forward_model.metrics_from_equilibrium(wout, settings)
     assert metrics.qi is None
     assert metrics.qi_dudt is None
+    assert metrics.maximum_j is None
     assert metrics.qi_distance_evaluations is None
 
 
@@ -136,9 +137,12 @@ def test_metrics_report_the_qi_distance_without_goodman_qi() -> None:
     )
     metrics = forward_model.metrics_from_equilibrium(wout, settings)
     assert metrics.qi is None
+    assert metrics.maximum_j is None
     assert settings.boozer_preset_settings is not None
     settings.boozer_preset_settings.normalized_toroidal_flux = [0.0, 1.0]
     with_inner = forward_model.metrics_from_equilibrium(wout, settings)
+    assert with_inner.maximum_j is not None
+    assert np.isfinite(with_inner.maximum_j)
     assert with_inner.qi_dudt == pytest.approx(metrics.qi_dudt, rel=1e-12)
     evaluations = with_inner.qi_distance_evaluations
     assert evaluations is not None
@@ -182,6 +186,8 @@ def test_metrics_measure_the_qi_distance_to_given_target_fields() -> None:
     metrics = forward_model.metrics_from_equilibrium(
         wout, settings, qi_target_fields=fields
     )
+    assert metrics.maximum_j is not None
+    assert np.isfinite(metrics.maximum_j)
     assert metrics.qi_distance_evaluations is None
     assert metrics.qi_dudt == pytest.approx(fitted.qi_dudt, rel=1e-10)
     jacobian = metrics.qi_target_mapping_jacobian
@@ -220,7 +226,7 @@ def test_reference_metrics(name: str) -> None:
     )
     # The legacy settings leave the optional diagnostics disabled.
     for key in (
-        "mean_nemov_gamma_c",
+        "maximum_j",
         "qi_dudt",
         "qi_distance_evaluations",
         "qi_target_mapping_jacobian",

@@ -249,7 +249,7 @@ def test_evaluators_standardize_equivalent_boundaries(
     metrics = _get_test_metrics().model_copy(
         update=dict(
             normalized_mercier_profile=(0.01,),
-            mean_nemov_gamma_c=0.005,
+            maximum_j=0.105,
             volume_averaged_beta=0.03,
             beta_peaking_factor=3.0,
         )

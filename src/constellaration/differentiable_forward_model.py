@@ -86,14 +86,7 @@ def make_forward_model(
         raise ValueError("Differentiable metrics need at least five VMEC radial points")
     static = autodiff_wout.static_fields(template)
     template_wout = vmec_utils.VmecppWOut.model_construct(**static)
-    qi_spectrum = (
-        forward_model._prepare_boozer_spectrum(
-            template_wout, settings.boozer_preset_settings
-        )
-        if settings.qi_settings is not None or settings.qi_distance_settings is not None
-        else None
-    )
-    gamma = forward_model._prepare_gamma_c(template_wout, settings)
+    transform = forward_model._prepare_boozer_spectrum(template_wout, settings)
 
     def model(
         design: "Design",
@@ -103,9 +96,9 @@ def make_forward_model(
         pressure, flux = ideal_mhd_parameters_utils.design_pressure_and_flux(design)
         wout = solve(boundary, pressure, flux)
         equilibrium = vmec_utils.VmecppWOut.model_construct(**{**static, **wout})
-        spectrum = qi_spectrum(equilibrium) if qi_spectrum is not None else None
+        spectrum = transform(equilibrium) if transform is not None else None
         metrics = forward_model._metrics_from_equilibrium(
-            equilibrium, settings, spectrum, gamma, qi_target_fields
+            equilibrium, settings, spectrum, qi_target_fields
         )
         if settings.qi_distance_settings is not None and qi_target_fields is None:
             if spectrum is None:
