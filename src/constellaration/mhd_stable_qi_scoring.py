@@ -55,7 +55,7 @@ def problem_for_tightness_level(
 def _compute_metrics(
     boundaries: list[surface_rz_fourier.SurfaceRZFourier],
 ) -> list[forward_model.ConstellarationMetrics]:
-    settings = forward_model.ConstellarationSettings.default_high_fidelity()
+    settings = forward_model.ConstellarationSettings.benchmark_dudt()
     out: list[forward_model.ConstellarationMetrics] = []
     for boundary in boundaries:
         boundary = surface_rz_fourier.to_standard_orientation(

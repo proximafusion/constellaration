@@ -12,6 +12,7 @@ from constellaration.mhd import (
     vmec_settings,
     vmec_utils,
 )
+from constellaration.omnigeneity import qi_distance
 
 
 @pytest.fixture
@@ -27,12 +28,42 @@ def metrics():
         average_triangularity=0,
         vacuum_well=0,
         minimum_normalized_magnetic_gradient_scale_length=2,
-        qi=1e-5,
+        qi_dudt=1e-5,
         normalized_mercier_profile=(0.01,),
         mean_nemov_gamma_c=0.005,
         volume_averaged_beta=0.03,
         beta_peaking_factor=3,
     )
+
+
+@pytest.mark.parametrize(
+    "problem_type",
+    [
+        problems.SimpleToBuildQIStellarator,
+        problems.MaximumBetaQIStellarator,
+        problems.SimpleToBuildFiniteBetaQIStellarator,
+        problems.MHDStableQIStellarator,
+        problems.MHDStableQIStellaratorMedium,
+        problems.MHDStableQIStellaratorLoose,
+    ],
+)
+def test_qi_problems_have_the_same_strict_dudt_bound(metrics, problem_type):
+    problem = problem_type()
+    at_bound = metrics.model_copy(
+        update={
+            "qi": 0.1,
+            "qi_dudt": 1e-5,
+            "flux_compression_in_regions_of_bad_curvature": 0.5,
+        }
+    )
+    assert problem.is_feasible(at_bound)
+    over_bound = at_bound.model_copy(update={"qi": 0, "qi_dudt": 1.001e-5})
+    assert not problem.is_feasible(over_bound)
+    assert not problem.is_feasible(at_bound.model_copy(update={"qi_dudt": None}))
+    _, good_residuals = problem.alm_objective_constraints(at_bound)
+    _, bad_residuals = problem.alm_objective_constraints(over_bound)
+    assert good_residuals[2] == pytest.approx(0.0)
+    assert bad_residuals[2] > 0
 
 
 def test_maximum_beta_problem(metrics):
@@ -43,15 +74,23 @@ def test_maximum_beta_problem(metrics):
         ("aspect_ratio", 12),
         ("edge_magnetic_mirror_ratio", 0.201),
         ("edge_magnetic_mirror_ratio", np.nan),
-        ("qi", 1.01e-4),
+        ("qi_dudt", 1.01e-5),
         ("edge_rotational_transform_over_n_field_periods", 0.224),
         ("max_elongation", 7.01),
         ("normalized_mercier_profile", (0.0,)),
         ("mean_nemov_gamma_c", 0.01),
-        ("qi", None),
+        ("qi_dudt", None),
         ("volume_averaged_beta", None),
     ]:
         assert not problem.is_feasible(metrics.model_copy(update={name: value})), name
+    only_dudt = metrics.model_copy(update={"qi": 0.01, "qi_dudt": 1e-5})
+    assert problem.is_feasible(only_dudt)
+    _, residuals = problem.alm_objective_constraints(only_dudt)
+    assert residuals[2] == pytest.approx(0.0, abs=1e-7)
+    _, residuals = problem.alm_objective_constraints(
+        only_dudt.model_copy(update={"qi_dudt": 1e-3})
+    )
+    assert residuals[2] > 0
     unconstrained = metrics.model_copy(
         update={
             "volume_averaged_beta": 0.001,
@@ -82,7 +121,7 @@ def test_simple_to_build_finite_beta_problem(metrics):
     assert problem.get_objective(metrics) == (2, False)
     for name, value in [
         ("aspect_ratio", 5.001),
-        ("qi", 1.01e-4),
+        ("qi_dudt", 1.01e-5),
         ("edge_rotational_transform_over_n_field_periods", 0.224),
         ("edge_magnetic_mirror_ratio", 0.201),
         ("max_elongation", 7.01),
@@ -102,7 +141,7 @@ def test_simple_to_build_finite_beta_problem(metrics):
         ("beta_peaking_factor", 3.1),
         ("max_elongation", 7),
         ("edge_magnetic_mirror_ratio", 0.2),
-        ("qi", 1e-4),
+        ("qi_dudt", 1e-5),
     ]:
         assert problem.is_feasible(metrics.model_copy(update={name: value})), name
     higher_beta = metrics.model_copy(update={"volume_averaged_beta": 0.04})
@@ -185,9 +224,9 @@ def test_mercier_residuals_are_derived_from_profile(metrics, problem_type):
 def test_missing_or_invalid_common_metrics_are_infeasible(metrics, problem_type, count):
     problem = problem_type()
     for name, value in [
-        ("qi", None),
-        ("qi", -1),
-        ("qi", np.nan),
+        ("qi_dudt", None),
+        ("qi_dudt", -1),
+        ("qi_dudt", np.nan),
         ("volume_averaged_beta", None),
         ("normalized_mercier_profile", None),
         ("normalized_mercier_profile", ()),
@@ -201,7 +240,7 @@ def test_missing_or_invalid_common_metrics_are_infeasible(metrics, problem_type,
             problem._normalized_constraint_violations(invalid), np.full(count, np.inf)
         )
         assert not problem.is_feasible(invalid)
-    assert problem.is_feasible(metrics.model_copy(update={"qi": 0}))
+    assert problem.is_feasible(metrics.model_copy(update={"qi_dudt": 0}))
 
 
 def test_candidate_pressure_reaches_forward_model(monkeypatch, metrics):
@@ -228,7 +267,11 @@ def test_candidate_pressure_reaches_forward_model(monkeypatch, metrics):
             ).boundary_toroidal_flux
         )
         assert ideal_mhd_parameters.toroidal_current.coefficients == [0.0]
-        assert settings.qi_settings is not None
+        assert settings.qi_settings is None
+        assert (
+            settings.qi_distance_settings == qi_distance.QIDistanceEvaluationSettings()
+        )
+        assert settings.boozer_preset_settings.normalized_toroidal_flux == [1.0]
         assert settings.gamma_c_settings is not None
         assert settings.gamma_c_settings.gamma_c_surfaces == (0.25,)
         return metrics

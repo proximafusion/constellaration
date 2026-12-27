@@ -34,10 +34,10 @@ def make_forward_model(
     undefined metrics are not converted to artificial penalties. Boundary
     coordinates are preserved throughout optimization. Use the problem's
     `evaluate` method for scores with the benchmark's orientation convention.
-    QI distance fits are reporting-only. This path supports the Goodman residual and
-    the distance to given QI target fields (`qi_target_fields`, one per Boozer
-    surface), differentiable in the design and the fields, for optimizing both
-    jointly; it needs `qi_distance_settings` for the residual grid.
+    Supports the Goodman residual and fitted Dudt QI distance. When
+    `qi_distance_settings` is set and no explicit targets are supplied, a host fit
+    provides the Dudt distance and its envelope derivative on the last Boozer
+    surface. With a supplied target, the model differentiates its distance instead.
     """
     boundary = reference.boundary
     resolution = settings.vmec_settings
@@ -103,14 +103,23 @@ def make_forward_model(
         pressure, flux = ideal_mhd_parameters_utils.design_pressure_and_flux(design)
         wout = solve(boundary, pressure, flux)
         equilibrium = vmec_utils.VmecppWOut.model_construct(**{**static, **wout})
-        spectrum = (
-            qi_spectrum(equilibrium)
-            if qi_spectrum is not None
-            and (settings.qi_settings is not None or qi_target_fields is not None)
-            else None
-        )
-        return forward_model._metrics_from_equilibrium(
+        spectrum = qi_spectrum(equilibrium) if qi_spectrum is not None else None
+        metrics = forward_model._metrics_from_equilibrium(
             equilibrium, settings, spectrum, gamma, qi_target_fields
         )
+        if settings.qi_distance_settings is not None and qi_target_fields is None:
+            if spectrum is None:
+                raise ValueError("Dudt QI distance requires a Boozer preset")
+            distance = qi_distance.fitted_qi_distance(
+                spectrum.bmnc_b[:, -1],
+                spectrum.iota[-1],
+                spectrum.xm_b,
+                spectrum.xn_b,
+                template_wout.nfp,
+                settings.qi_distance_settings,
+            )
+            # Keep the JAX scalar on the tape; reporting converts it to float.
+            return metrics.model_copy(update={"qi_dudt": distance})
+        return metrics
 
     return model
