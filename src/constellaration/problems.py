@@ -254,7 +254,7 @@ class SimpleToBuildQIStellarator(SingleObjectiveProblem, pydantic.BaseModel):
 
     _aspect_ratio_upper_bound: pydantic.PositiveFloat = 10.0
 
-    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.25
+    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.225
 
     _dudt_qi_upper_bound: pydantic.PositiveFloat = 1e-5
 
@@ -336,9 +336,8 @@ class Design(pydantic.BaseModel):
 class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
     """Shared QI and sampled-stability constraints for joint candidates."""
 
-    _max_elongation_upper_bound: pydantic.PositiveFloat = 7.0
+    _edge_magnetic_mirror_ratio_upper_bound: pydantic.PositiveFloat = 0.3
     _gamma_c_upper_bound: pydantic.PositiveFloat = 0.01
-    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.225
 
     n_constraints: ClassVar[int]
 
@@ -465,8 +464,8 @@ class MaximumBetaQIStellarator(_FiniteBetaQIStellarator):
         1. Aspect ratio < 12.
         2. Absolute edge rotational transform per field period >= 0.225.
         3. Fitted Dudt QI distance on the outermost Boozer surface <= 1e-5.
-        4. Edge magnetic mirror ratio <= 0.2.
-        5. Maximum elongation <= 7.
+        4. Edge magnetic mirror ratio <= 0.3.
+        5. Maximum elongation <= 5.
         6. Conservative soft minimum of the normalized Mercier criterion > 0.
         7. Mean Nemov Γ_c < 0.01 (by default at s = 0.25).
 
@@ -542,14 +541,14 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
     """A problem to evaluate finite-beta QI stellarators for ease of construction.
 
     Feasibility constraints:
-        1. Aspect ratio <= 5.
+        1. Aspect ratio <= 6.
         2. Absolute edge rotational transform per field period >= 0.225.
         3. Fitted Dudt QI distance on the outermost Boozer surface <= 1e-5.
-        4. Edge magnetic mirror ratio <= 0.2.
-        5. Maximum elongation <= 7.
+        4. Edge magnetic mirror ratio <= 0.3.
+        5. Maximum elongation <= 5.
         6. Conservative soft minimum of the normalized Mercier criterion > 0.
         7. Mean Nemov Γ_c < 0.01 (by default at s = 0.25).
-        8. VMEC volume-averaged beta >= 0.03.
+        8. VMEC volume-averaged beta >= 0.02 (2%).
         9. Beta peaking in [2.9, 3.1], inclusive. Beta peaking is axis beta
            divided by VMEC's volume-averaged beta.
 
@@ -571,9 +570,16 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
         dudt_qi_upper_bound: Maximum fitted Dudt QI distance.
         edge_magnetic_mirror_ratio_upper_bound: Maximum edge mirror ratio.
         max_elongation_upper_bound: Maximum elongation.
+        volume_averaged_beta_lower_bound: Minimum VMEC volume-averaged beta,
+            expressed as a fraction.
+        beta_peaking_factor_lower_bound: Minimum ratio of axis to volume-averaged beta.
+        beta_peaking_factor_upper_bound: Maximum ratio of axis to volume-averaged beta.
     """
 
-    _aspect_ratio_upper_bound: pydantic.PositiveFloat = 5.0
+    _aspect_ratio_upper_bound: pydantic.PositiveFloat = 6.0
+    _volume_averaged_beta_lower_bound: pydantic.PositiveFloat = 0.02
+    _beta_peaking_factor_lower_bound: pydantic.PositiveFloat = 2.9
+    _beta_peaking_factor_upper_bound: pydantic.PositiveFloat = 3.1
 
     n_constraints: ClassVar[int] = 10
     """Number of reported constraint groups, not the AL residual dimension."""
@@ -598,12 +604,15 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
         violations = self._append_beta_constraints(common, metrics, np)
         return np.where(np.isfinite(violations), violations, np.inf)
 
-    @staticmethod
-    def _append_beta_constraints(common, metrics, xp):
+    def _append_beta_constraints(self, common, metrics, xp):
         legacy, mercier, gamma = common
         beta, peaking = metrics.volume_averaged_beta, metrics.beta_peaking_factor
         assert beta is not None
         assert peaking is not None
+        beta_min = self._volume_averaged_beta_lower_bound
+        peaking_min = self._beta_peaking_factor_lower_bound
+        peaking_max = self._beta_peaking_factor_upper_bound
+        peaking_scale = (peaking_min + peaking_max) / 2
         return xp.concatenate(
             (
                 legacy,
@@ -611,9 +620,9 @@ class SimpleToBuildFiniteBetaQIStellarator(_FiniteBetaQIStellarator):
                 xp.stack(
                     (
                         gamma,
-                        (0.03 - beta) / 0.03,
-                        (2.9 - peaking) / 3.0,
-                        (peaking - 3.1) / 3.0,
+                        (beta_min - beta) / beta_min,
+                        (peaking_min - peaking) / peaking_scale,
+                        (peaking - peaking_max) / peaking_scale,
                     )
                 ),
             )
@@ -667,7 +676,7 @@ class MHDStableQIStellarator(MultiObjectiveProblem, pydantic.BaseModel):
         vacuum_well_lower_bound: Minimum required vacuum well.
     """
 
-    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.25
+    _edge_rotational_transform_over_n_field_periods_lower_bound: PositiveFloat = 0.225
 
     _dudt_qi_upper_bound: pydantic.PositiveFloat = 1e-5
 
