@@ -212,8 +212,10 @@ def _compute_x_scale(surface: surface_rz_fourier.SurfaceRZFourier) -> np.ndarray
 def _to_Y_constraints(
     dframe: pd.DataFrame,
     problem: ANY_PROBLEM,
+    *,
+    log10_goodman_qi_upper_bound: float = -4.0,
 ) -> np.ndarray:
-    """Extracts the constraint metrics from the DataFrame for the given problem."""
+    """Bootstrap on legacy Goodman QI (the dataset's `qi`), not benchmark Dudt QI."""
     if isinstance(problem, problems.GeometricalProblem):
         targets = np.array(
             [
@@ -236,7 +238,7 @@ def _to_Y_constraints(
             [
                 problem._aspect_ratio_upper_bound,
                 problem._edge_rotational_transform_over_n_field_periods_lower_bound,
-                np.log10(problem._dudt_qi_upper_bound),
+                log10_goodman_qi_upper_bound,
                 problem._edge_magnetic_mirror_ratio_upper_bound,
                 problem._max_elongation_upper_bound,
             ]
@@ -249,11 +251,13 @@ def _to_Y_constraints(
                 "edge_magnetic_mirror_ratio",
                 "max_elongation",
             ]
-        ].to_numpy()
-        # applying log10 to the qi constraint
-        values[:, 2] = np.log10(values[:, 2])
-        mask = np.array([1, -1, 1, 1, 1])
-        return (values - targets) * mask
+        ].to_numpy(dtype=float, copy=True)
+        values[:, 1] = np.abs(values[:, 1])
+        qi = values[:, 2]
+        values[:, 2] = np.where(
+            qi >= 0, np.log10(np.maximum(qi, np.finfo(float).tiny)), np.inf
+        )
+        return (values - targets) * np.array([1, -1, 1, 1, 1])
     else:
         raise NotImplementedError(
             f"Constraints extraction for problem {problem} is not implemented."
