@@ -119,3 +119,33 @@ def test_pinned_nemov_gamma_c():
     np.testing.assert_allclose(scaled, profile, rtol=1e-10)
     assert abs(derivative) > 1e-3
     assert derivative == pytest.approx(float(difference), rel=5e-4)
+
+
+def test_pinned_velasco_gamma_c():
+    path = Path(__file__).parents[1] / "metrics_references" / "boundary_2" / "wout.nc"
+    wout = vmec_utils.vmecppwout_from_wout(vmec_utils.VmecppWOut.from_wout_file(path))
+    with enable_x64(True):
+        settings = gamma_c.GammaCSettings(
+            Nemov=False,
+            n_field_lines=8,
+            n_toroidal_points=64,
+            n_pitch_angles=12,
+            n_bounce_quadrature_points=12,
+            n_extrema_points=32,
+        )
+        _, metric = gamma_c.make_gamma_c(wout, settings)
+        value = metric(wout)
+        scaled = metric(wout.model_copy(update={"phi": 2 * wout.phi}))
+
+        def evaluate(delta):
+            changed = jnp.asarray(wout.rmnc).at[0, :].add(delta)
+            return metric(wout.model_copy(update={"rmnc": changed}))[0]
+
+        derivative = jax.grad(evaluate)(0.0)
+        h = 1e-5
+        finite_difference = (evaluate(h) - evaluate(-h)) / (2 * h)
+
+    np.testing.assert_allclose(value, [0.00986548], rtol=2e-2)
+    np.testing.assert_allclose(scaled, value, rtol=1e-10)
+    assert abs(derivative) > 1e-3
+    assert derivative == pytest.approx(float(finite_difference), rel=5e-4)

@@ -60,6 +60,7 @@ class ConstellarationMetrics(pydantic.BaseModel):
     `qi_dudt`."""
 
     mean_nemov_gamma_c: float | None = None
+    """Mean Γ_c for the selected variant (Nemov by default; legacy field name)."""
 
     flux_compression_in_regions_of_bad_curvature: float | None = None
 

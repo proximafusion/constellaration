@@ -1,8 +1,9 @@
-"""Nemov Γ_c (2008, doi:10.1063/1.2912456) on VMEC flux surfaces.
+"""Nemov or Velasco Γ_c on VMEC flux surfaces.
 
-Uses the public DESC formulation of the Nemov drift ratio in PEST coordinates
+Uses the public DESC drift formulations in PEST coordinates
 and its JAX ``Bounce1D`` quadrature. Derivatives are local to the sampled
 complete wells; a well entering or leaving a finite trace can cause a jump.
+Compare Velasco values at a fixed trace length because of the secular shear term.
 """
 
 import math
@@ -22,10 +23,13 @@ _EXTREMA_RTOL = 1e-4
 class GammaCSettings(pydantic.BaseModel, frozen=True):
     """Flux surfaces, trace resolution and quadrature for the confinement proxy."""
 
-    gamma_c_surfaces: tuple[
-        Annotated[float, pydantic.Field(gt=0, le=1)], ...
-    ] = pydantic.Field(default=(0.25,), min_length=1)
+    gamma_c_surfaces: tuple[Annotated[float, pydantic.Field(gt=0, le=1)], ...] = (
+        pydantic.Field(default=(0.25,), min_length=1)
+    )
     """Normalized toroidal-flux surface labels in (0, 1]."""
+
+    Nemov: bool = True
+    """Use Nemov's drift ratio; False selects Velasco et al. (2021), as in DESC."""
 
     n_field_lines: int = pydantic.Field(default=32, ge=1)
     n_toroidal_transits: int = pydantic.Field(default=1, ge=1)
@@ -41,7 +45,7 @@ def make_gamma_c(
     equilibrium: vmec_utils.VmecppWOut,
     settings: GammaCSettings = GammaCSettings(),
 ) -> tuple[np.ndarray, Callable[[vmec_utils.VmecppWOut], jax.Array]]:
-    """Prepare a float64 JIT/grad-ready VMEC wout → Nemov Γ_c profile.
+    """Prepare a float64 JIT/grad-ready VMEC wout → Γ_c profile.
 
     Returns ``(s, evaluate)`` for the normalized toroidal-flux labels in
     ``settings.gamma_c_surfaces``. Pass wouts with the same mode layout and radial grid.
@@ -55,11 +59,12 @@ def make_gamma_c(
     from desc.grid import Grid
     from desc.integrals.bounce_integral import Bounce1D
     from desc.integrals.quad_utils import automorphism_sin, grad_automorphism_sin
+    from desc.utils import safediv
 
     if equilibrium.lasym:
-        raise NotImplementedError("Nemov Gamma_c requires stellarator symmetry")
+        raise NotImplementedError("Gamma_c requires stellarator symmetry")
     if equilibrium.ns < 5:
-        raise ValueError("Nemov Gamma_c needs at least five VMEC radial points")
+        raise ValueError("Gamma_c needs at least five VMEC radial points")
     s = np.asarray(settings.gamma_c_surfaces)
     alpha = jnp.linspace(0, 2 * jnp.pi, settings.n_field_lines, endpoint=False)
     n_intervals = settings.n_toroidal_transits * settings.n_toroidal_points
@@ -98,21 +103,33 @@ def make_gamma_c(
             # α = θ_PEST - ι φ. Its radial derivative drops out of ∇ψ × ∇α.
             e_s, e_theta, e_phi = jax.jacfwd(position)(q).T
             v_s, v_theta, v_phi = jax.grad(pest)(q)
-            t_phi = (iota(q[0]) - v_phi) / v_theta
+            transform = iota(q[0])
+            t_phi = (transform - v_phi) / v_theta
             tangent = e_phi + t_phi * e_theta
             normal = jnp.cross(e_theta, e_phi)
             jac = e_s @ normal
             b_phi = psi_s * v_theta / jac
             strength = jnp.abs(b_phi) * jnp.linalg.norm(tangent)
             values = jnp.concatenate((jnp.stack((strength, b_phi)), tangent))
+            grad_s = normal / jac
+            grad_phi = jnp.cross(e_s, e_theta) / jac
+            velasco_basis = None
+            if not settings.Nemov:
+                grad_theta = jnp.cross(e_phi, e_s) / jac
+                basis = jnp.stack((grad_s, grad_theta, grad_phi))
+                grad_alpha_periodic = (
+                    jnp.array((v_s, v_theta, v_phi - transform)) @ basis
+                )
+                velasco_basis = basis, grad_alpha_periodic
             return values, (
                 values,
-                normal / jac,
-                jnp.cross(e_s, e_theta) / jac,
+                grad_s,
+                grad_phi,
                 e_theta / v_theta,
                 jnp.array([1, -v_s / v_theta, 0]),
                 jnp.array([0, t_phi, 1]),
                 v_theta,
+                velasco_basis,
             )
 
         def sample(s, alpha, phi):
@@ -122,14 +139,43 @@ def make_gamma_c(
             theta, converged = _invert_pest(target, coefficients, m, n * phi)
             q = jnp.array([s, theta, phi])
             derivative, aux = jax.jacfwd(magnetic, has_aux=True)(q)
-            values, grad_s, grad_phi, e_alpha, fixed_pest, along_line, v_theta = aux
+            (
+                values,
+                grad_s,
+                grad_phi,
+                e_alpha,
+                fixed_pest,
+                along_line,
+                v_theta,
+                velasco_basis,
+            ) = aux
             valid = converged & (v_theta > 0)
             strength, b_phi = values[:2]
             tangent = values[2:]
             speed = jnp.linalg.norm(tangent)
             along = derivative @ along_line
-            d_b_s, d_b_phi_s = (derivative @ fixed_pest)[:2]
             unit_b = jnp.sign(b_phi) * tangent / speed
+            if not settings.Nemov:
+                assert velasco_basis is not None
+                basis, grad_alpha_periodic = velasco_basis
+                grad_b = derivative[0] @ basis
+                grad_b_drift = jnp.cross(unit_b, grad_b) / strength**2
+                radial = grad_b_drift @ grad_s
+                # ∇α = ∇α_periodic − φ (dι/ds) ∇s, with unwrapped trace φ.
+                periodic = grad_b_drift @ grad_alpha_periodic
+                secular = -jax.grad(iota)(s) * radial
+                return (
+                    strength,
+                    b_phi,
+                    along[0],
+                    along[1],
+                    radial,
+                    periodic,
+                    secular,
+                    valid,
+                )
+
+            d_b_s, d_b_phi_s = (derivative @ fixed_pest)[:2]
             # b × κ removes the tangential acceleration along the field line.
             radial_drift = (
                 jnp.sign(b_phi)
@@ -165,19 +211,9 @@ def make_gamma_c(
             lo, hi = _soft_field_extrema(extrema)
             return (*samples, jnp.all(valid), lo, hi)
 
-        (
-            strength,
-            b_phi,
-            db_z,
-            db_phi_z,
-            drift,
-            db_s,
-            correction,
-            geometry,
-            valid,
-            lo,
-            hi,
-        ) = jax.lax.map(trace, jnp.asarray(s))
+        strength, b_phi, db_z, db_phi_z, *drift_data, valid, lo, hi = jax.lax.map(
+            trace, jnp.asarray(s)
+        )
         bounce = Bounce1D(
             grid,
             {
@@ -195,18 +231,32 @@ def make_gamma_c(
         points = cast(
             tuple[jax.Array, jax.Array], bounce.points(pitch_inv, max_wells + 1)
         )
-        time, radial, poloidal = cast(
-            tuple[jax.Array, jax.Array, jax.Array],
-            bounce.integrate(
+        if settings.Nemov:
+            drift, db_s, correction, geometry = drift_data
+            time, radial, poloidal = bounce.integrate(
                 [_bounce_time, _radial_drift, _poloidal_drift],
                 pitch_inv,
                 {"radial": drift, "db_s": db_s, "K": correction},
                 points=points,
-            ),
-        )
-        poloidal *= _soft_well_geometry(bounce._B, geometry, points, pitch_inv, phi)
-        poloidal = jnp.where((radial == 0) & (poloidal == 0), 1.0, poloidal)
-        angle = jnp.arctan2(jnp.abs(radial), jnp.abs(poloidal))
+            )
+            poloidal *= _soft_well_geometry(bounce._B, geometry, points, pitch_inv, phi)
+            poloidal = jnp.where((radial == 0) & (poloidal == 0), 1.0, poloidal)
+            angle = jnp.arctan2(jnp.abs(radial), jnp.abs(poloidal))
+        else:
+            drift, periodic, secular = drift_data
+            time, radial, poloidal = bounce.integrate(
+                [_bounce_time, _velasco_radial, _velasco_binormal],
+                pitch_inv,
+                {
+                    "radial": drift,
+                    "periodic": periodic,
+                    "secular": secular,
+                    "phi": jnp.broadcast_to(phi, drift.shape),
+                },
+                points=points,
+            )
+            # Match DESC's safe drift ratio at a zero denominator.
+            angle = jnp.arctan(safediv(radial, poloidal))
         average = jnp.sum(time * angle**2, axis=-1).mean(axis=-2)
         # dℓ / |B| = dφ / |B^φ| on a field line.
         volume_weight = jnp.trapezoid(jnp.abs(1 / b_phi), x=phi, axis=-1).mean(axis=-1)
@@ -339,3 +389,12 @@ def _radial_drift(data, b, pitch):
 def _poloidal_drift(data, b, pitch):
     v = _parallel_speed(b, pitch)
     return ((1 - 0.5 * pitch * b) * data["db_s"] / v + v * data["K"]) / b
+
+
+def _velasco_radial(data, b, pitch):
+    return (1 - 0.5 * pitch * b) * data["radial"] / _parallel_speed(b, pitch)
+
+
+def _velasco_binormal(data, b, pitch):
+    drift = data["periodic"] + data["phi"] * data["secular"]
+    return (1 - 0.5 * pitch * b) * drift / _parallel_speed(b, pitch)
