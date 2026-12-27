@@ -10,6 +10,7 @@ import constellaration.forward_model as forward_model
 import constellaration.geometry.surface_rz_fourier as rz_fourier
 import constellaration.optimization.settings as optimization_settings
 import constellaration.problems as problems
+from constellaration.optimization.slsqp_runner import symmetric_bounds
 from constellaration.utils import pytree
 
 NAN_TO_HIGH_VALUE = 10.0
@@ -207,6 +208,9 @@ def run(
         x0=x0,
         method=settings.optimizer_settings.method,
         options=settings.optimizer_settings.options,
+        bounds=symmetric_bounds(
+            np.asarray(x0), settings.optimizer_settings.bounds_half_width
+        ),
         constraints=constraints,
         callback=callback,
     )

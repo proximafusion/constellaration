@@ -25,7 +25,8 @@ classifiers = [
   "Programming Language :: Python :: Implementation :: PyPy",
 ]
 dependencies = [
-  "booz-xform-jax>=0.5.3",
+  # 0.8.4 changes the angular quadrature orders and the benchmark spectra.
+  "booz-xform-jax>=0.5.3,<0.8.4",
   "datasets>=3.5.1",
   "desc-opt>=0.17.1",
   "ipython",
