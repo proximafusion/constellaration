@@ -117,6 +117,11 @@ class ConstellarationSettings(pydantic.BaseModel):
     vmec_settings: vmec_settings_module.VmecSettings | None = None
     """Explicit resolution override; when set, the VMEC preset is ignored."""
 
+    magnetic_mirror_temperature: float = pydantic.Field(
+        default=1e-3, ge=0, allow_inf_nan=False
+    )
+    """Smooth mirror extrema for optimization; zero uses sampled extrema."""
+
     boozer_preset_settings: boozer_module.BoozerPresetSettings | None = (
         boozer_module.BoozerPresetSettings(
             normalized_toroidal_flux=[1.0],
@@ -145,6 +150,7 @@ class ConstellarationSettings(pydantic.BaseModel):
             vmec_preset_settings=vmec_settings_module.VmecPresetSettings(
                 fidelity="high_fidelity",
             ),
+            magnetic_mirror_temperature=0.0,
             qi_settings=qi.QISettings(),
         )
 
@@ -154,6 +160,7 @@ class ConstellarationSettings(pydantic.BaseModel):
             vmec_preset_settings=vmec_settings_module.VmecPresetSettings(
                 fidelity="high_fidelity",
             ),
+            magnetic_mirror_temperature=0.0,
             boozer_preset_settings=None,
             qi_settings=None,
         )
@@ -305,7 +312,9 @@ def _metrics_from_equilibrium(
     )
     nfp = equilibrium.nfp
     axis_iota, edge_iota = equilibrium.iotaf[0], equilibrium.iotaf[-1]
-    mirror = magnetics_utils.magnetic_mirror_ratio(equilibrium).values
+    mirror = magnetics_utils.magnetic_mirror_ratio(
+        equilibrium, temperature=settings.magnetic_mirror_temperature
+    ).values
 
     # Use one periodic field period without duplicating either endpoint.
     # Keep half the legacy grid spacing in both directions.
