@@ -410,7 +410,8 @@ class _FiniteBetaQIStellarator(SimpleToBuildQIStellarator):
                 normalized_toroidal_flux=[0.0, 1.0]
             ),
             "qi_settings": None,
-            "qi_distance_settings": qi_distance.QIDistanceEvaluationSettings(),
+            "qi_distance_settings": settings.qi_distance_settings
+            or qi_distance.QIDistanceEvaluationSettings(),
         }
         if settings.vmec_settings is None:
             update["vmec_preset_settings"] = settings.vmec_preset_settings.model_copy(
