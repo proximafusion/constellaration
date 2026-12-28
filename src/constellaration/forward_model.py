@@ -136,13 +136,15 @@ class ConstellarationSettings(pydantic.BaseModel):
 
     @staticmethod
     def benchmark_dudt() -> "ConstellarationSettings":
-        """Benchmark settings: fitted edge Dudt QI and sampled mirror extrema."""
+        """Fit edge Dudt QI on both symmetry planes and use sampled mirror extrema."""
         return ConstellarationSettings(
             vmec_preset_settings=vmec_settings_module.VmecPresetSettings(
                 fidelity="high_fidelity",
             ),
             magnetic_mirror_temperature=0.0,
-            qi_distance_settings=qi_distance.QIDistanceEvaluationSettings(),
+            qi_distance_settings=qi_distance.QIDistanceEvaluationSettings(
+                maximum_plane="both"
+            ),
         )
 
     @staticmethod

@@ -12,7 +12,6 @@ from constellaration.mhd import (
     vmec_settings,
     vmec_utils,
 )
-from constellaration.omnigeneity import qi_distance
 
 
 @pytest.fixture
@@ -275,6 +274,16 @@ def test_missing_or_invalid_common_metrics_are_infeasible(metrics, problem_type,
     assert problem.is_feasible(metrics.model_copy(update={"qi_dudt": 0}))
 
 
+def test_dudt_scoring_checks_both_planes_but_optimization_defaults_to_start():
+    scoring = forward_model.ConstellarationSettings.benchmark_dudt()
+    assert scoring.qi_distance_settings is not None
+    assert scoring.qi_distance_settings.maximum_plane == "both"
+    problem = problems.SimpleToBuildFiniteBetaQIStellarator()
+    search = problem._with_required_metrics(forward_model.ConstellarationSettings())
+    assert search.qi_distance_settings is not None
+    assert search.qi_distance_settings.maximum_plane == "period_start"
+
+
 def test_candidate_pressure_reaches_forward_model(monkeypatch, metrics):
     boundary = initial_guess.generate_rotating_ellipse(
         aspect_ratio=6, elongation=1.5, rotational_transform=0.4, n_field_periods=4
@@ -300,9 +309,7 @@ def test_candidate_pressure_reaches_forward_model(monkeypatch, metrics):
         )
         assert ideal_mhd_parameters.toroidal_current.coefficients == [0.0]
         assert settings.qi_settings is None
-        assert (
-            settings.qi_distance_settings == qi_distance.QIDistanceEvaluationSettings()
-        )
+        assert settings.qi_distance_settings.maximum_plane == "both"
         assert settings.boozer_preset_settings.normalized_toroidal_flux == [0.0, 1.0]
         return metrics
 
