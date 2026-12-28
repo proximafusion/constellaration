@@ -149,7 +149,7 @@ pytest .
 
 ## Optimization baseline
 
-The optimization baseline can be executed by running the individual files within the folder `optimization_examples`.
+Run the individual scripts in `optimization_examples/v1/` for the original baselines or `optimization_examples/v2/` for the SLSQP examples.
 
 ## Citation
 
