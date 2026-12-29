@@ -149,7 +149,7 @@ pytest .
 
 ## Optimization baseline
 
-Run the individual scripts in `optimization_examples/v1/` for the original baselines or `optimization_examples/v2/` for the SLSQP examples.
+Run the individual scripts in `optimization_examples/v1/` for the original baselines or see the [v2 SLSQP examples](optimization_examples/v2/README.md) for rotating-ellipse starts and scored submissions.
 
 ## Citation
 
