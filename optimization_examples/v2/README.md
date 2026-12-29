@@ -7,6 +7,7 @@ designs, so you can score them without running the optimization.
 | --- | --- | --- | ---: |
 | Maximum beta | [Five field periods](launch_slsqp_maximum_beta_stellarator.py) | [max_beta.json](baselines/max_beta.json) | 0.13166938 |
 | Geometrical | [Three field periods](launch_slsqp_geometric_problem.py) | [geometrical.json](baselines/geometrical.json) | 0.98148415 |
+| Simple to build | [Three field periods](launch_slsqp_simple_to_build_stellarator.py) | [simple_to_build.json](baselines/simple_to_build.json) | 0.62734484 |
 
 ## Run and score
 
@@ -41,6 +42,11 @@ For the geometrical problem the six-mode search converged after 53 iterations
 with zero constraint violation. The launcher writes `geometrical_candidate.json`.
 To score a different example, use the saved submission name without its `.json` extension
 as the problem name in `evaluate_problem`.
+
+The simple-to-build example stops after 65 iterations. The saved design passes
+the Dudt bound. Its maximum normalized violation of 0.00736 comes from the
+mirror ratio and is within this problem's 1% tolerance. Running from the same
+ellipse on another CPU gave a score of 0.62731.
 
 ## Reproducing a search
 
