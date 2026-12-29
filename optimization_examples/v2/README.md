@@ -6,6 +6,7 @@ designs, so you can score them without running the optimization.
 | Problem | Launcher | Saved submission | Score |
 | --- | --- | --- | ---: |
 | Maximum beta | [Five field periods](launch_slsqp_maximum_beta_stellarator.py) | [max_beta.json](baselines/max_beta.json) | 0.13166938 |
+| Geometrical | [Three field periods](launch_slsqp_geometric_problem.py) | [geometrical.json](baselines/geometrical.json) | 0.98148415 |
 
 ## Run and score
 
@@ -35,6 +36,11 @@ constraint violation. The 121-iteration cap selects the endpoint. SLSQP can
 move out of the feasible set if it runs longer. The search uses a cheaper fit
 of the Dudt distance and smooth mirror extrema. Always check the saved design
 with the benchmark, which fits both symmetry planes and samples the extrema.
+
+For the geometrical problem the six-mode search converged after 53 iterations
+with zero constraint violation. The launcher writes `geometrical_candidate.json`.
+To score a different example, use the saved submission name without its `.json` extension
+as the problem name in `evaluate_problem`.
 
 ## Reproducing a search
 
