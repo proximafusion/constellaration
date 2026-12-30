@@ -8,6 +8,7 @@ designs, so you can score them without running the optimization.
 | Maximum beta | [Five field periods](launch_slsqp_maximum_beta_stellarator.py) | [max_beta.json](baselines/max_beta.json) | 0.13166938 |
 | Geometrical | [Three field periods](launch_slsqp_geometric_problem.py) | [geometrical.json](baselines/geometrical.json) | 0.98148415 |
 | Simple to build | [Three field periods](launch_slsqp_simple_to_build_stellarator.py) | [simple_to_build.json](baselines/simple_to_build.json) | 0.62734484 |
+| Compact finite beta | [Three field periods](launch_slsqp_simple_to_build_finite_beta_stellarator.py) | [simple_to_build_finite_beta.json](baselines/simple_to_build_finite_beta.json) | 0.19584709 |
 | MHD-stable | [Rotating ellipses](launch_slsqp_mhd_stable_stellarator.py) | [mhd_stable.json](baselines/mhd_stable.json) | 216.38834 |
 
 ## Run and score
@@ -96,6 +97,29 @@ The reference replays used Linux workers with `vm.max_map_count` set to
 1,048,576. Long searches can exhaust the default limit of 65,530 memory
 mappings when JAX compiles successive Jacobians. If LLVM reports an
 allocation failure with free RAM, check the per-process mapping limit.
+
+## Compact finite beta
+
+The compact example starts from a three-period rotating ellipse and optimizes
+the boundary and pressure together. The first stage uses a reduced Dudt fit.
+At [accepted step 106](checkpoints/compact_step_106.json), elongation was
+5.000561, just outside the limit of 5. This checkpoint scores zero.
+
+The launcher restarts SLSQP in standard orientation for two iterations. It
+uses a tighter VMEC solve, the full Dudt fit on the half-period plane and
+small margins on the search constraints. The saved design has elongation
+4.99990, volume-averaged beta 2.00083% and zero violation under the unchanged
+benchmark, which checks both symmetry planes.
+
+To repeat only the short second stage, run
+
+```bash
+python optimization_examples/v2/launch_slsqp_simple_to_build_finite_beta_stellarator.py --from-checkpoint
+```
+
+Omit `--from-checkpoint` to run both stages. The first stage uses a limit of 106
+iterations. The number of distinct accepted steps can vary across runs.
+Both commands write `simple_to_build_finite_beta_candidate.json`.
 
 ## Reproducing a search
 
