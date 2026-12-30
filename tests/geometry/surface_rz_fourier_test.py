@@ -681,6 +681,16 @@ def test_spectral_width(test_case: SpectralWidthTestCase):
     )
 
 
+def test_spectral_width_zero_denominator_has_finite_gradient() -> None:
+    coeffs = jnp.array([[3.0], [0.0], [0.0]])
+    val, grad = jax.value_and_grad(
+        lambda c: surface_rz_fourier.spectral_width([c], p=4, q=1, normalize=True)
+    )(coeffs)
+    np.testing.assert_allclose(val, 1.0, atol=0, rtol=0)
+    assert np.all(np.isfinite(grad))
+    np.testing.assert_allclose(grad, np.zeros_like(coeffs), atol=0, rtol=0)
+
+
 def test_from_points() -> None:
     named_modes = {
         "r_cos(0, 0)": 1.0,

@@ -234,3 +234,36 @@ def test_qi_gradient_through_equilibrium_and_boozer():
 
         # Resolve the derivative locally without stepping across contour knots.
         assert_directional_derivative(metric, steps=(5e-5, 2e-5))
+
+
+@pytest.mark.parametrize("rho_val", [0.0, 1.0])
+def test_omnigenity_boundary_rho_gradients_are_finite(
+    omnigenous_field_varying_rho: omnigenity_field.OmnigenousField,
+    rho_val: float,
+) -> None:
+    grad_h = jax.grad(
+        lambda r: omnigenity_field._evaluate_h(
+            omnigenous_field_varying_rho, rho=jnp.asarray([r])
+        ).sum()
+    )(jnp.asarray(rho_val))
+    grad_b = jax.grad(
+        lambda r: omnigenity_field._compute_magnetic_well_at_rho_eta(
+            omnigenous_field_varying_rho,
+            rho=jnp.asarray([r]),
+            eta=jnp.asarray([0.25]),
+        ).sum()
+    )(jnp.asarray(rho_val))
+    assert np.isfinite(grad_h)
+    assert np.isfinite(grad_b)
+
+
+def test_find_eta_rejects_mismatched_h_target_length(
+    omnigenous_field_constant_rho: omnigenity_field.OmnigenousField,
+) -> None:
+    with pytest.raises(ValueError, match="same length"):
+        omnigenity_field._find_eta_from_h_rho_alpha(
+            omnigenous_field_constant_rho,
+            rho=jnp.asarray([0.5, 0.5]),
+            alpha=jnp.asarray([0.0, 0.1]),
+            h_target=jnp.asarray([0.0]),
+        )
