@@ -8,6 +8,7 @@ designs, so you can score them without running the optimization.
 | Maximum beta | [Five field periods](launch_slsqp_maximum_beta_stellarator.py) | [max_beta.json](baselines/max_beta.json) | 0.13166938 |
 | Geometrical | [Three field periods](launch_slsqp_geometric_problem.py) | [geometrical.json](baselines/geometrical.json) | 0.98148415 |
 | Simple to build | [Three field periods](launch_slsqp_simple_to_build_stellarator.py) | [simple_to_build.json](baselines/simple_to_build.json) | 0.62734484 |
+| MHD-stable | [Rotating ellipses](launch_slsqp_mhd_stable_stellarator.py) | [mhd_stable.json](baselines/mhd_stable.json) | 216.38834 |
 
 ## Run and score
 
@@ -47,6 +48,54 @@ The simple-to-build example stops after 65 iterations. The saved design passes
 the Dudt bound. Its maximum normalized violation of 0.00736 comes from the
 mirror ratio and is within this problem's 1% tolerance. Running from the same
 ellipse on another CPU gave a score of 0.62731.
+
+## MHD-stable
+
+The [launcher](launch_slsqp_mhd_stable_stellarator.py) runs 17 independent SLSQP
+searches and writes the list to `mhd_stable_candidates.json`. Each row of
+`SEARCHES` gives the rotating ellipse, aspect ratio cap, iteration limit,
+Dudt well modes, mirror margin and spectral width weight.
+
+To run just the first search, use
+
+```bash
+python optimization_examples/v2/launch_slsqp_mhd_stable_stellarator.py --index 0
+```
+
+Omit `--index` to run the full list sequentially. To run in parallel, start
+one process per index from 0 to 16.
+Each writes a one-element list to `mhd_stable_candidate_<index>.json`.
+To combine these files in index order and score them as one submission, run
+
+```bash
+PYTHONPATH=leaderboard JAX_ENABLE_X64=True python -c '
+import json
+from pathlib import Path
+from evaluation import evaluate_problem
+
+paths = [Path(f"mhd_stable_candidate_{i}.json") for i in range(17)]
+designs = [json.loads(p.read_bytes())[0] for p in paths]
+raw = json.dumps(designs, indent=2)
+Path("mhd_stable_candidates.json").write_text(raw)
+print(evaluate_problem("mhd_stable", raw).model_dump_json(indent=2))
+'
+```
+
+We tried aspect ratio caps from 7 to 20 and kept feasible, nondominated
+designs. The cap applies only during optimization. The search smooths the
+extrema of the magnetic field, which can underestimate the mirror ratio.
+A margin of 0.006, for example, targets 0.244 during optimization. The
+benchmark still uses sampled extrema, the 0.25 bound and the existing 1%
+tolerance. The Dudt limit remains 1e-5.
+
+The saved designs span measured aspect ratios 8.00 to 19.50. Together they
+score 216.38834 in hypervolume. The best single design scores 125.73155.
+The reference point is aspect ratio 20 and normalized gradient length −1.
+
+The reference replays used Linux workers with `vm.max_map_count` set to
+1,048,576. Long searches can exhaust the default limit of 65,530 memory
+mappings when JAX compiles successive Jacobians. If LLVM reports an
+allocation failure with free RAM, check the per-process mapping limit.
 
 ## Reproducing a search
 
