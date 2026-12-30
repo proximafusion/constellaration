@@ -13,6 +13,7 @@ from optimization_examples.v2 import (
     launch_slsqp_geometric_problem,
     launch_slsqp_maximum_beta_stellarator,
     launch_slsqp_mhd_stable_stellarator,
+    launch_slsqp_simple_to_build_finite_beta_stellarator,
     launch_slsqp_simple_to_build_stellarator,
 )
 
@@ -166,3 +167,72 @@ def test_mhd_stable_baseline():
     full_area = widths @ (np.array(lengths) + 1.0)
     assert result.score == pytest.approx(full_area, rel=1e-12)
     assert result.score == pytest.approx(216.38834473, rel=1e-5)
+
+
+def test_simple_to_build_finite_beta_launcher(mock_slsqp, tmp_path):
+    launcher = launch_slsqp_simple_to_build_finite_beta_stellarator
+    output = tmp_path / "candidate.json"
+    checkpoint = problems.Design.model_validate_json(launcher.CHECKPOINT.read_bytes())
+    mock_slsqp.side_effect = [(checkpoint, None), (checkpoint, None)]
+    launcher.main(output)
+
+    search, polish = mock_slsqp.call_args_list
+    initial, config, objective = search.args
+    assert isinstance(objective.__self__, problems.SimpleToBuildFiniteBetaQIStellarator)
+    assert initial.boundary.n_field_periods == 3
+    assert initial.pressure.axis_pressure == 29_500
+    assert config.optimizer_settings.options["maxiter"] == 106
+    restart, refined, _ = polish.args
+    assert restart.pressure == checkpoint.pressure
+    assert refined.optimizer_settings.options["maxiter"] == 2
+    model = refined.forward_model_settings
+    assert model.vmec_settings.multigrid_steps[-1].force_tolerance == 1e-15
+    assert model.qi_distance_settings.maximum_plane == "half_period"
+
+    mock_slsqp.reset_mock()
+    mock_slsqp.side_effect = [(restart, None)]
+    launcher.main(output, from_checkpoint=True)
+    assert mock_slsqp.call_count == 1
+    assert mock_slsqp.call_args.args[0].model_dump_json() == restart.model_dump_json()
+    assert (
+        problems.Design.model_validate_json(output.read_bytes()).pressure
+        == restart.pressure
+    )
+
+
+def test_simple_to_build_finite_beta_margins(mock_slsqp, tmp_path):
+    launch_slsqp_simple_to_build_finite_beta_stellarator.main(tmp_path / "output.json")
+    search, polish = mock_slsqp.call_args_list
+    objective = search.args[2]
+    tightened = polish.args[2]
+    metrics = forward_model.ConstellarationMetrics.model_construct(
+        aspect_ratio=6.0,
+        edge_rotational_transform_over_n_field_periods=0.25,
+        qi_dudt=1e-5,
+        edge_magnetic_mirror_ratio=0.3,
+        max_elongation=5.0,
+        normalized_mercier_profile=(0.0, 0.01, 0.02),
+        maximum_j=0.05,
+        volume_averaged_beta=0.02,
+        beta_peaking_factor=3.0,
+        minimum_normalized_magnetic_gradient_scale_length=3.9,
+    )
+    value, residuals = objective(metrics)
+    refined_value, refined_residuals = tightened(metrics)
+    assert refined_value == value
+    np.testing.assert_allclose(
+        refined_residuals - residuals,
+        [5e-6, 5e-6, 0, 0.018, 2e-5, 2.5e-5, 2.5e-5, 2.5e-5, 5e-6, 5e-6, 5e-6, 5e-6],
+        atol=1e-14,
+        rtol=0,
+    )
+
+
+@pytest.mark.slow
+def test_simple_to_build_finite_beta_baseline():
+    design = problems.Design.model_validate_json(
+        (BASELINES / "simple_to_build_finite_beta.json").read_bytes()
+    )
+    result = problems.SimpleToBuildFiniteBetaQIStellarator().evaluate(design)
+    assert result.feasibility == 0.0
+    assert result.score == pytest.approx(0.19584709, rel=1e-5)
