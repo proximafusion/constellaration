@@ -199,6 +199,17 @@ def get_mirror_ratio_from_field(field: OmnigenousField):
     return (max_ - min_) / (min_ + max_)
 
 
+def _chebyshev_basis(x: jnp.ndarray, num_modes: int) -> jnp.ndarray:
+    """Evaluate Chebyshev polynomials T_0(x), ..., T_{num_modes - 1}(x)."""
+    ones = jnp.ones_like(x)
+    if num_modes <= 1:
+        return ones[..., None]
+    terms = [ones, x]
+    for _ in range(2, num_modes):
+        terms.append(2 * x * terms[-1] - terms[-2])
+    return jnp.stack(terms, axis=-1)
+
+
 def _compute_magnetic_well_at_rho_eta(
     field: OmnigenousField,
     rho: jnp.ndarray = jnp.asarray([1.0]),
@@ -220,9 +231,8 @@ def _compute_magnetic_well_at_rho_eta(
 
     n_rho = len(rho)
 
-    # Compute Chebyshev basis
-    modes = jnp.arange(field.n_modb_rho_coefficients)[None, :]
-    basis = jnp.cos(np.abs(modes) * jnp.arccos(2 * rho[:, None] - 1))
+    # Compute Chebyshev basis via recurrence so derivatives stay finite at rho = 0, 1.
+    basis = _chebyshev_basis(2 * rho - 1, field.n_modb_rho_coefficients)
 
     def _project_onto_basis(x):
         return basis @ x
@@ -260,7 +270,6 @@ def _evaluate_h(
 
     eta3d = eta[None, None, :]
     alpha3d = alpha[None, :, None]
-    rho3d = rho[:, None, None]
 
     h_lmn = field.x_lmn
 
@@ -299,9 +308,8 @@ def _evaluate_h(
         * field.n_field_periods
     )
     fn = jnp.where(xn[:, None, None, None] < 0, fn_sin, fn_cos)
-    tl = jnp.cos(
-        jnp.abs(xl)[:, None, None, None] * jnp.arccos(2 * rho3d[None, :, :, :] - 1)
-    )
+    cheb = _chebyshev_basis(2 * rho - 1, field.n_x_rho_coefficients)
+    tl = cheb[:, xl].T[:, :, None, None]
 
     # Eq.7
     h3d = (
@@ -336,7 +344,7 @@ def _find_eta_from_h_rho_alpha(
         A 2D array of the eta coordinates of shape (n_rho, n_alpha)
     """
 
-    if len(rho) != len(alpha) and len(rho) != len(h_target):
+    if len(rho) != len(alpha) or len(rho) != len(h_target):
         raise ValueError("rho, alpha and h must have the same length")
 
     def single_eta_solver(rho_val: Scalar, alpha_val: Scalar, h_val: Scalar) -> Scalar:

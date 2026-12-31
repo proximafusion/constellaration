@@ -1575,7 +1575,8 @@ def spectral_width(
 
     denominator_sum = jnp.sum(denominator)
     condition = denominator_sum == 0.0
-    return jnp.where(condition, 1.0, jnp.sum(numerator) / denominator_sum)
+    safe_denominator_sum = jnp.where(condition, 1.0, denominator_sum)
+    return jnp.where(condition, 1.0, jnp.sum(numerator) / safe_denominator_sum)
 
 
 def evaluate_dxyz_dcoeff(
