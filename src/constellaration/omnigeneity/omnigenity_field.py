@@ -270,7 +270,6 @@ def _evaluate_h(
 
     eta3d = eta[None, None, :]
     alpha3d = alpha[None, :, None]
-    rho3d = rho[:, None, None]
 
     h_lmn = field.x_lmn
 
